@@ -1501,6 +1501,7 @@ local function make()
 		-- A track with a dock on it, and a street with a level crossing on it, is removed and laid again
 		-- in parts that meet there.
 		local removed, replaced = {}, {}
+		local splitsStreet = false
 		local nextEdge = -#plan.edges - 1
 		for _, id in ipairs(splitOrder) do
 			local list = splits[id]
@@ -1508,6 +1509,7 @@ local function make()
 			local old = component(id, "BASE_EDGE")
 			if old == nil then error(tr("The track at the end of the path is gone."), 0) end
 			local street = not isTrack(old)
+			if street then splitsStreet = true end
 			local signals = signalsOn(old)
 			if signals == nil then error(tr("A stop, a sign or a waypoint stands on a street or track that the path joins."), 0) end
 			local p0, t0, p1, t1 = edgeCurve(old)
@@ -1635,12 +1637,17 @@ local function make()
 		if #configsIn > 0 then proposal.streetProposal.nodeConfigsToAdd = configsIn end
 		local context = api.type.Context.new()
 		context.player = player
+		-- Where a street is laid again in parts, the game's own tool lets the game tidy the street
+		-- graph. Without that the game refuses a level crossing at a flat angle near an end of its
+		-- piece of street ("Construction Not Possible", "Too Much Incline"): found by putting the
+		-- same proposal to the game's check with and without it.
+		if splitsStreet then pcall(function() context.cleanupStreetGraph = true end) end
 		pcall(function() context.checkTerrainAlignment = true end)
 		pcall(function() context.gatherBuildings = true end)
 		pcall(function() context.gatherFields = true end)
 		-- Bridge pillars that would stand in something are moved aside by the game.
 		pcall(function() context.extendProposalRedoPillars = true end)
-		return proposal, context, templateName
+		return proposal, context, templateName, splitsStreet
 	end
 
 	local function gameMessages(data)
@@ -1710,10 +1717,10 @@ local function make()
 		S.preview, S.info, S.infoKey = nil, nil, nil
 		local plan = currentPlan()
 		if plan ~= nil and #plan.edges > 0 then
-			local ok, proposal = pcall(makeProposal, plan, true)
+			local ok, proposal, _, _, splitsStreet = pcall(makeProposal, plan, true)
 			if ok then
 				S.previewSerial = S.previewSerial + 1
-				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial }
+				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial, splitsStreet = splitsStreet }
 			else
 				S.info = { messages = { tostring(proposal) }, entities = {} }
 			end
@@ -1738,7 +1745,7 @@ local function make()
 	end
 
 	-- What the game found for the preview with this id.
-	local function takeProposalData(id, data)
+	local function readProposalData(id, data)
 		local info = { id = id, messages = {}, entities = {} }
 		pcall(function() info.costs = data.costs end)
 		pcall(function()
@@ -1753,6 +1760,25 @@ local function make()
 				end
 			end
 		end)
+		return info
+	end
+	local function takeProposalData(id, data)
+		local info = readProposalData(id, data)
+		-- The game's preview judges the path without the build's own settings. Where a street is laid
+		-- again in parts those matter (see makeProposal), so there the path is put to the game's check
+		-- as it will be built, and that verdict counts. The game's drawing of the preview may stay red.
+		if #info.messages > 0 and S.preview ~= nil and S.preview.id == id and S.preview.splitsStreet then
+			pcall(function()
+				local proposals = api.engine.util.proposal
+				local proposal, context = makeProposal(currentPlan(), true)
+				local own = readProposalData(id, proposals.makeProposalData(proposal, context))
+				if table.concat(own.messages, ";") ~= table.concat(info.messages, ";") then
+					say("preview says: " .. table.concat(info.messages, "; ") .. " | as it will be built: " .. (#own.messages == 0 and "accepted" or table.concat(own.messages, "; ")))
+				end
+				if own.costs == nil then own.costs = info.costs end
+				info = own
+			end)
+		end
 		local key = id .. "|" .. tostring(info.costs) .. "|" .. table.concat(info.messages, ";") .. "|" .. #info.entities
 		if key ~= S.infoKey and S.preview ~= nil and S.preview.id == id then
 			S.info, S.infoKey = info, key
@@ -1948,8 +1974,8 @@ local function make()
 				plainContext.player = context.player
 				return plainContext
 			end },
-			{ " | context: cleanupStreetGraph", function(context)
-				pcall(function() context.cleanupStreetGraph = true end)
+			{ " | context: no cleanupStreetGraph", function(context)
+				pcall(function() context.cleanupStreetGraph = false end)
 				return context
 			end },
 			{ " | context: no terrain alignment check", function(context)

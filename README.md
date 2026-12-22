@@ -66,10 +66,12 @@ From the Mod Hub in the game, or by hand:
   staying on its part of the track, but not within 4 m of a signal. Not where a stop, a sign or
   a waypoint stands on it, not on a bridge, and not at an angle flatter than about 15 degrees: make
   the section a bridge or a tunnel there.
-  The game refuses a level crossing that is too close to an end of its piece of street for its
-  angle, and names no reason: it needs about 17.5 / tan(angle) + 2.6 m from each end (measured
-  in the game, not from its code), so 5 m at 82 degrees, 20 m at 45, 42 m at 24. The mod then
-  says how much room is missing. A crossing through a node of the street is taken at any angle.
+  Where a street is laid again in parts, the build asks the game to tidy the street graph
+  (`Context.cleanupStreetGraph`), as the game's own tool does: without it the game refuses a
+  level crossing at a flat angle near an end of its piece of street. The game's preview does
+  not know of this setting, so where it refuses such a path the mod asks the game's check
+  (`makeProposalData`) with the build's settings and goes by that; the preview's own drawing
+  may then stay red though the path can be built.
 - Hold the cursor on a button to read what it does.
 - Where the game refuses the path, a red sign with "!" stands on it and that stretch is red.
   The text at the cursor names the section and the reason: what is in the way, a curve too

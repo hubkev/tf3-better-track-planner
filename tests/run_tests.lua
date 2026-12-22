@@ -569,6 +569,7 @@ check(#world.sent == 1, "build: one command for the whole track (" .. #world.sen
 local cmd = world.sent[1].cmd
 local sp = cmd.proposal.streetProposal
 check(cmd.ignoreErrors == false and cmd.playerInitiated == true and cmd.context.player == 7, "build: not forced, by the player")
+check(cmd.context.cleanupStreetGraph == nil, "build: the street graph is left alone where no street is touched")
 check(#sp.edgesToAdd >= 20, "build: edges " .. #sp.edgesToAdd)
 check(#sp.nodesToAdd == #sp.edgesToAdd, "build: one new node per edge, the first node is the existing one")
 local ids, bridges, grounds = {}, 0, 0
@@ -1459,6 +1460,28 @@ do
 	world.edges[97] = { roadType = 0, type = 0, town = true, node0 = 140, node1 = 141, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
 	local eye = world.eye
 	world.eye = { x = 300, y = 9500, z = 700 }
+	-- The build lets the game tidy the street graph where a street is laid again in parts: without
+	-- it the game refuses flat crossings near the end of the street.
+	click(100, 9800); click(500, 10200)
+	byKey.tpp_build.onChangeFn(1)
+	check(world.sent[#world.sent].cmd.context.cleanupStreetGraph == true, "crossing: the build asks the game to tidy the street graph")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- The game's preview knows nothing of that and may refuse; the path as it will be built is then
+	-- put to the game's check, and that verdict counts.
+	world.cursor = { x = 300, y = 9700, z = 100 }
+	frame()
+	local seen
+	world.verdict = function(_, context)
+		seen = context
+		return { costs = 77, errorState = { messages = {} }, collisionInfo = { collisionEntities = {} } }
+	end
+	parts(frame()).ProposalViewer.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
+	frame()
+	check(seen ~= nil and seen.cleanupStreetGraph == true and string.find(hint(), "Cannot be built", 1, true) == nil and #exports.faults() == 0,
+		"crossing: refused by the preview but accepted as it will be built: not shown as a fault (" .. hint() .. ")")
+	-- from here on this game refuses it either way
+	world.verdict = function() return { costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } } end
+	byKey.tpp_clear.onChangeFn(1)
 	-- at 45 degrees, 20 m from the street's end: 17.5 / tan(45) + 2.6 = 20.1 m are needed
 	click(180, 9800); click(420, 10040)
 	world.cursor = { x = 300, y = 9700, z = 100 }
@@ -1487,6 +1510,7 @@ do
 	check(world.checked >= 9, "trials: each way of laying the crossing is put to the game's check (" .. world.checked .. ")")
 	list = exports.faults()
 	check(#list == 1 and string.find(list[1].text, "gives no reason", 1, true) ~= nil, "crossing with room: the refusal is passed on as it is (" .. (list[1] and list[1].text or "none") .. ")")
+	world.verdict = nil
 	world.edges[97], world.nodes[140], world.nodes[141] = nil, nil, nil
 	world.eye = eye
 	byKey.tpp_clear.onChangeFn(1)
