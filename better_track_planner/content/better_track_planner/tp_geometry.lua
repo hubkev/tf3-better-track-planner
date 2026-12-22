@@ -15,6 +15,7 @@ M.CROSSING_ROOM = 12    -- least length of path on both sides of a level crossin
 M.CROSSING_GAP = 4      -- least length of path between two crossings: the tracks of a line lie 5 m apart
 M.NODE_SHARE = 4        -- a crossing closer than this to a node of the street or track is laid at that node, as the game does
 M.SIGNAL_ROOM = 4       -- least distance of a crossing from a signal on the crossed track, metres
+M.CROSSING_STUB = 8     -- length of the path's edges that end at a crossing, metres
 M.CROSSING_SIN = 0.26   -- flatter than about 15 degrees is no crossing: the game takes 12 degrees for running side by side
 
 local function len2(x, y)
@@ -587,8 +588,33 @@ function M.plan(points, opts, heightAt)
 	local last = addNode(1, 0, not pts[1].via and pts[1].index or nil)
 	for i = 1, n - 1 do
 		-- The stretches of the span: from waypoint to waypoint, cut at its level crossings.
+		-- Beside each crossing the path gets a node of its own, CROSSING_STUB before and after it, so
+		-- the edges that end at the crossing are short. (With edges of 40 m the game refused crossings
+		-- at flat angles near an end of the crossed edge: at d metres from that end and an angle a,
+		-- whenever d * tan(a) was below about 19, half such an edge. A trial, not yet seen to help.)
 		local cuts = { { t = 0 } }
-		for _, c in ipairs(onStreet[i] or {}) do cuts[#cuts + 1] = c end
+		local sp = spans[i]
+		local function tAt(length)
+			local lo, hi = 0, 1
+			for _ = 1, 30 do
+				local mid = (lo + hi) / 2
+				if lengthAt(sp, mid) < length then lo = mid else hi = mid end
+			end
+			return (lo + hi) / 2
+		end
+		local list = onStreet[i] or {}
+		local reached = 0
+		for k, c in ipairs(list) do
+			local here = lengthAt(sp, c.t)
+			local nextAt = list[k + 1] ~= nil and lengthAt(sp, list[k + 1].t) or sp.length
+			if here - M.CROSSING_STUB - reached >= 3 then cuts[#cuts + 1] = { t = tAt(here - M.CROSSING_STUB) } end
+			cuts[#cuts + 1] = c
+			reached = here
+			if nextAt - (here + M.CROSSING_STUB) >= (list[k + 1] ~= nil and M.CROSSING_STUB + 3 or 3) then
+				cuts[#cuts + 1] = { t = tAt(here + M.CROSSING_STUB) }
+				reached = here + M.CROSSING_STUB
+			end
+		end
 		cuts[#cuts + 1] = { t = 1 }
 		for part = 1, #cuts - 1 do
 		local ta, tb = cuts[part].t, cuts[part + 1].t
@@ -598,7 +624,7 @@ function M.plan(points, opts, heightAt)
 			local t0, t1 = ta + (tb - ta) * (k - 1) / count, ta + (tb - ta) * k / count
 			if k == count then t1 = tb end
 			local node = addNode(i, t1, k == count and tb >= 1 and not pts[i + 1].via and pts[i + 1].index or nil)
-			if k == count and tb < 1 then
+			if k == count and tb < 1 and cuts[part + 1].edge ~= nil then
 				-- The node of a level crossing sits on the street.
 				local c = cuts[part + 1]
 				local q = plan.nodes[node]

@@ -1065,6 +1065,13 @@ do
 	check(streets == 2 and tracks == 2, "level crossing: two parts of the street and two track edges meet at the node (" .. streets .. ", " .. tracks .. ")")
 	check(owned == 0 and lanes == 2, "level crossing: the street keeps its lanes and gets no owner (" .. owned .. ", " .. lanes .. ")")
 	check(#sp5.edgesToAdd == 16 + 2, "level crossing: eight track edges on each side (" .. #sp5.edgesToAdd .. ")")
+	local stubs = {}
+	for _, e in ipairs(sp5.edgesToAdd) do
+		if e.type == 1 and shared ~= nil and (e.comp.node0 == shared.entity or e.comp.node1 == shared.entity) then
+			stubs[#stubs + 1] = geo.edgeLength(e.comp.position0, e.comp.tangent0, e.comp.position1, e.comp.tangent1)
+		end
+	end
+	check(#stubs == 2 and near(stubs[1], 8, 0.05) and near(stubs[2], 8, 0.05), "level crossing: the path's edges that end at it are 8 m long (" .. tostring(stubs[1]) .. ", " .. tostring(stubs[2]) .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
 	check(sp5.nodeConfigsToRemove == nil and sp5.nodeConfigsToAdd == nil, "level crossing: no junction settings touched where the street's ends have none")
 	-- A junction at the street's far end has settings that name the street (edge 70) and another
