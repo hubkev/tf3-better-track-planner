@@ -245,6 +245,8 @@ local function make()
 		guideHit = function() return S.guideHit end,
 		setGuides = function(on) S.params[B.KEY_GUIDES] = on and 1 or 2 end,
 		setShape = function(index, shape) B.setShape(index, shape) end,
+		-- Not for the game: the choices of the open menu, from the top.
+		menuOrder = function() return (B.menuChoices()) end,
 		-- Not for the game: the path as it is planned.
 		plan = function() return B.currentPlan() end,
 		-- Not for the game: where the choices of the open menu are, for the tests.

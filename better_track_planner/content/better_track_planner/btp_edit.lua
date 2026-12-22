@@ -157,11 +157,19 @@ return function(B)
 		local menu = S.menu
 		local p = menu and S.points[menu.index]
 		if p == nil or not hasSection(menu.index) then return nil end
-		if menu.what == "kind" then return { "ground", "bridge", "tunnel" }, p.seg or "ground" end
+		-- What is in force comes first: the menu opens on its button, which shows just that.
+		local function first(choices, current)
+			local out = { current }
+			for _, name in ipairs(choices) do
+				if name ~= current then out[#out + 1] = name end
+			end
+			return out, current
+		end
+		if menu.what == "kind" then return first({ "ground", "bridge", "tunnel" }, p.seg or "ground") end
 		local choices = { "curve", "straight" }
 		-- Following a track is only on offer where the section can.
 		if p.follow or canFollow(menu.index) then choices[3] = "parallel" end
-		return choices, p.follow and "parallel" or (p.straight and "straight" or "curve")
+		return first(choices, p.follow and "parallel" or (p.straight and "straight" or "curve"))
 	end
 	-- The open menu as it stands on the screen: a list that starts on the button and runs downwards,
 	-- one row for each choice with its picture and its name.

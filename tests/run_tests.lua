@@ -1718,6 +1718,18 @@ do
 	world.cursor = aim(mid.x, mid.y, mid.z); frame()
 	mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
 	check(string.find(tip(), "4 waypoints", 1, true) ~= nil and shapeUpTo(2) == free, "lock: no waypoint goes into the section")
+	-- a menu lists what is in force first
+	do
+		choose(3, "straight"); choose(3, "tunnel")
+		hover(3, "shape")
+		local order = exports.menuOrder()
+		check(order[1] == "straight" and order[2] == "curve", "menu: the shape in force is first in its list (" .. table.concat(order, ", ") .. ")")
+		hover(3, "span")
+		order = exports.menuOrder()
+		check(order[1] == "tunnel" and order[2] == "ground" and order[3] == "bridge", "menu: and so is the kind (" .. table.concat(order, ", ") .. ")")
+		exports.closeMenu()
+		choose(3, "curve"); choose(3, "ground")
+	end
 	-- the lock off again: everything is free
 	press(exports.spanControls().lock1)
 	check(exports.lock(1) == false and exports.spanControls().span1 ~= nil, "lock: a click on the lock takes it off")
