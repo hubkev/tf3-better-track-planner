@@ -24,25 +24,9 @@ return function(B)
 	-- The game's own list of bridges and tunnels for the menu (icons, names, year, speed).
 	local menuCategoryUtil = optional("::/gui/main/menu_category_util.tl")
 
-	-- The trial of the game's own buttons and labels on the path (mod.json param "btp_native").
-	local N = { KEY = "btp_native", asked = false, on = false }
 	-- Functions that an earlier module calls and a later one defines (the places of buttons are needed
 	-- to pick them, and depend on how things are drawn).
 	local F = {}
-
-	-- The trial: with the mod setting on, the buttons at the end of the path and the signs for speed
-	-- and slope are the game's own buttons and labels, set on the screen where their places in the
-	-- world show, instead of being drawn from lines. Read once: a setting changes only with a reload.
-	local function nativeUi()
-		if not N.asked then
-			N.asked = true
-			pcall(function()
-				local mine = api.engine.config.getModParams()[MOD]
-				N.on = mine ~= nil and mine[N.KEY] == 2
-			end)
-		end
-		return N.on
-	end
 
 	-- The log (stdout.txt of the game). A failure inside the mod is always written, each one once.
 	-- Everything else is written only while the mod setting "Debug log" is on, which is read on every
@@ -506,7 +490,7 @@ return function(B)
 
 	B.MOD, B.RECIPE, B.optional, B.react = MOD, RECIPE, optional, react
 	B.builtin, B.geo, B.glyphs, B.constructionUi = builtin, geo, glyphs, constructionUi
-	B.menuCategoryUtil, B.N, B.F, B.nativeUi = menuCategoryUtil, N, F, nativeUi
+	B.menuCategoryUtil, B.F = menuCategoryUtil, F
 	B.debugOn, B.warn, B.say, B.tr = debugOn, warn, say, tr
 	B.EV_PARAM, B.KEY_TRACK, B.KEY_CATENARY, B.KEY_SLOPE = EV_PARAM, KEY_TRACK, KEY_CATENARY, KEY_SLOPE
 	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS

@@ -90,12 +90,7 @@
         "the steepest stretch: %.1f %%": "the steepest stretch: %.1f %%",
         "the game refuses this crossing and gives no reason: try another place or angle, or a bridge": "the game refuses this crossing and gives no reason: try another place or angle, or a bridge",
         "! Between waypoints %d and %d: %s": "! Between waypoints %d and %d: %s",
-        "... and %d more places": "... and %d more places",
-        "Build": "Build",
-        "Discard": "Discard",
-        "Go on": "Go on",
-        "Game UI on the path (trial)": "Game UI on the path (trial)",
-        "Off: the buttons and signs on the path are drawn by the mod, as before. On: a trial in which the buttons at the end of the path and the signs for speed and slope are the game's own buttons and labels. Takes effect after loading the game again.": "Off: the buttons and signs on the path are drawn by the mod, as before. On: a trial in which the buttons at the end of the path and the signs for speed and slope are the game's own buttons and labels. Takes effect after loading the game again."
+        "... and %d more places": "... and %d more places"
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -188,11 +183,6 @@
         "the steepest stretch: %.1f %%": "das steilste Stück: %.1f %%",
         "the game refuses this crossing and gives no reason: try another place or angle, or a bridge": "das Spiel lehnt diese Kreuzung ohne Grund ab: andere Stelle oder anderen Winkel versuchen, oder eine Brücke",
         "! Between waypoints %d and %d: %s": "! Zwischen Wegpunkt %d und %d: %s",
-        "... and %d more places": "... und %d weitere Stellen",
-        "Build": "Bauen",
-        "Discard": "Verwerfen",
-        "Go on": "Weiter",
-        "Game UI on the path (trial)": "Spiel-UI am Pfad (Versuch)",
-        "Off: the buttons and signs on the path are drawn by the mod, as before. On: a trial in which the buttons at the end of the path and the signs for speed and slope are the game's own buttons and labels. Takes effect after loading the game again.": "Aus: Knöpfe und Schilder am Pfad zeichnet die Mod wie bisher. An: ein Versuch, bei dem die Knöpfe am Pfadende und die Schilder für Tempo und Steigung echte Knöpfe und Beschriftungen des Spiels sind. Wirkt nach erneutem Laden des Spiels."
+        "... and %d more places": "... und %d weitere Stellen"
     }
 }

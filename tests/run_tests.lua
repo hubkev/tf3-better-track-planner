@@ -298,9 +298,6 @@ rawset(_G, "api", {
 			getHeightAboveTerrain = function() return 300 end,
 			-- seen from the south, from well above
 			getEye = function() return world.eye end,
-			-- a screen of 2000 by 1000 that looks straight down: 1 m is 1 pixel, y from the top, north up
-			getSize = function() return { x = 2000, y = 1000 } end,
-			world2Screen = function(p) return { x = p.x - (world.screenX or 0), y = (world.screenY or 0) - p.y - p.z * 0.01 } end,
 			getCameraData = function()
 				local look = (rawget(_G, "SCENE") and SCENE.look) or world.look
 				if look == nil then error("no camera data in this stub") end
@@ -350,7 +347,6 @@ local reactStub = {
 local function widget(kind) return function(p) p.widget = kind return p end end
 local builtinStub = {
 	Selector = widget("Selector"), EdgeRenderable = widget("EdgeRenderable"), ActionTooltip = widget("ActionTooltip"),
-	FullScreenComponent = widget("FullScreenComponent"), FloatingLayout = widget("FloatingLayout"), FloatingLayoutChild = widget("FloatingLayoutChild"), Button = widget("Button"), Component = widget("Component"),
 	ActionDescriptor = widget("ActionDescriptor"), ProposalViewer = widget("ProposalViewer"), LayerConfig = widget("LayerConfig"), BoxLayout = widget("BoxLayout"), TextView = widget("TextView"),
 	type = { Orientation = { Horizontal = "H" }, EdgeRenderable = { Edge = { new = function(g) return { geometry = g } end } } },
 }
@@ -1368,45 +1364,6 @@ local curveTip = tip()
 local slow = tonumber(string.match(curveTip, "Speed (%d+) to"))
 check(slow ~= nil and slow < 90 and string.find(curveTip, "Tightest curve", 1, true) ~= nil, "speed: a curve is slower than the straight (" .. curveTip .. ")")
 world.eye = { x = 0, y = -1500, z = 1500 }
-
--- The trial of the game's own buttons and labels: with it on, the row at the end of the path and
--- the signs are the game's, set where their places show on the screen.
-do
-	byKey.tpp_clear.onChangeFn(1)
-	exports.native(true)
-	world.screenX, world.screenY = -500, 13500
-	click(0, 13000); click(600, 13000)
-	world.cursor = { x = 300, y = 12800, z = 100 }
-	frame()
-	check(exports.pathControls() == nil, "game UI: the drawn row at the end of the path is gone")
-	local ui = parts(frame()).FullScreenComponent
-	check(ui ~= nil and ui.recipe ~= nil, "game UI: a layer of the game's own UI is added")
-	local items, byName = exports.nativeItems(), {}
-	for _, it in ipairs(items) do byName[it.key] = it end
-	check(byName.build ~= nil and byName.cancel ~= nil and near(byName.build.v, byName.cancel.v, 1e-9) and byName.build.h < byName.cancel.h, "game UI: build and discard in one row (" .. #items .. " items)")
-	-- the last waypoint (600, 13000, 100) shows at pixel 1100, 499 of 2000 by 1000
-	check(byName.cancel ~= nil and near(byName.cancel.h, 0.55, 1e-6) and near(byName.cancel.v, 0.499 + 0.05, 1e-6), "game UI: the row stands under the last waypoint's place on the screen")
-	local signs = 0
-	for _, it in ipairs(items) do
-		if string.sub(it.key, 1, 4) == "sign" and it.onClick == nil and string.find(it.text, "%d") then signs = signs + 1 end
-	end
-	check(signs >= 2, "game UI: the signs for slope and speed are labels (" .. signs .. ")")
-	-- the layout the recipe makes of them
-	local layout = ui.recipe(ui.param)
-	check(layout ~= nil and layout.mouseTransparent == true and #layout.layout.children == #items, "game UI: one child for each item, in a layer that lets the mouse through")
-	-- the game's button builds
-	local before = #world.sent
-	byName.build.onClick()
-	check(#world.sent == before + 1, "game UI: the build button builds")
-	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
-	-- a place off the screen gets no item
-	world.screenX = 5000
-	frame()
-	check(#exports.nativeItems() == 0, "game UI: nothing for places off the screen")
-	world.screenX, world.screenY = nil, nil
-	exports.native(false)
-	byKey.tpp_clear.onChangeFn(1)
-end
 
 -- the signs face the camera: when it turns, they are drawn again without anything else changing
 do

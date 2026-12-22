@@ -30,7 +30,7 @@ local function make()
 	for _, name in ipairs({ "core", "path", "edit", "build", "draw", "input" }) do
 		ug_require(MODULES .. name .. ".lua")(B)
 	end
-	local MOD, constructionUi, menuCategoryUtil, N = B.MOD, B.constructionUi, B.menuCategoryUtil, B.N
+	local MOD, constructionUi, menuCategoryUtil = B.MOD, B.constructionUi, B.menuCategoryUtil
 	local F, warn, tr, EV_PARAM = B.F, B.warn, B.tr, B.EV_PARAM
 	local KEY_TRACK, KEY_CATENARY, KEY_SLOPE, KEY_BRIDGE = B.KEY_TRACK, B.KEY_CATENARY, B.KEY_SLOPE, B.KEY_BRIDGE
 	local KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS, SLOPES = B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS, B.SLOPES
@@ -202,8 +202,6 @@ local function make()
 		hints = function() return S.hints, S.hover end,
 		faults = function() return faults() end,
 		draws = function() return S.draw end,
-		native = function(on) N.asked, N.on = true, on end,
-		nativeItems = function() return N.items() end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end

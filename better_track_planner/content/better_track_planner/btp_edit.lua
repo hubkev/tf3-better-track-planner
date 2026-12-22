@@ -5,7 +5,7 @@
 -- the table B: what the modules before it share (the first lines below) and what this one adds for
 -- those after it (the last lines). Plain Lua 5.1; no global variables.
 return function(B)
-	local geo, F, nativeUi, HEIGHT_STEP = B.geo, B.F, B.nativeUi, B.HEIGHT_STEP
+	local geo, F, HEIGHT_STEP = B.geo, B.F, B.HEIGHT_STEP
 	local PICK_ANGLE, LINE_ANGLE, HANDLE_LIFT, S = B.PICK_ANGLE, B.LINE_ANGLE, B.HANDLE_LIFT, B.S
 	local bump, terrainZ, markerRadius, mouseRay = B.bump, B.terrainZ, B.markerRadius, B.mouseRay
 	local rayAngle, raySegment, isEnd, leadIndex = B.rayAngle, B.raySegment, B.isEnd, B.leadIndex
@@ -174,8 +174,6 @@ return function(B)
 		local count = realCount()
 		local p = S.points[count]
 		if p == nil or p.ex == nil then return nil end
-		-- In the trial these are the game's own buttons (nativeItems).
-		if nativeUi() then return nil end
 		local r = markerRadius()
 		local out = {}
 		if plan ~= nil and #plan.edges > 0 and count >= 2 then

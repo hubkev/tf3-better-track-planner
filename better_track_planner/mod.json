@@ -1,6 +1,6 @@
 {
   "modId": "better_track_planner",
-  "revision": 39,
+  "revision": 40,
   "dependencies": null,
   "incompatibilities": null,
   "options": null,
@@ -23,17 +23,6 @@
       "key": "btp_log",
       "name": "Debug log",
       "tooltip": "Off: normal play. On: the mod also writes what it plans, previews and builds to the game's log file (stdout.txt, lines starting with [BetterTrackPlanner]). Use it for bug reports; leave it Off otherwise. Failures inside the mod are always logged once, whatever this setting.",
-      "uiType": "Button",
-      "values": [
-        "Off",
-        "On"
-      ],
-      "defaultIndex": 0
-    },
-    {
-      "key": "btp_native",
-      "name": "Game UI on the path (trial)",
-      "tooltip": "Off: the buttons and signs on the path are drawn by the mod, as before. On: a trial in which the buttons at the end of the path and the signs for speed and slope are the game's own buttons and labels. Takes effect after loading the game again.",
       "uiType": "Button",
       "values": [
         "Off",

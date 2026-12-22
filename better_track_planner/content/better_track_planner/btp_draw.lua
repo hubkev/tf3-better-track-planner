@@ -6,7 +6,7 @@
 -- those after it (the last lines). Plain Lua 5.1; no global variables.
 return function(B)
 	local optional, builtin, geo, glyphs = B.optional, B.builtin, B.geo, B.glyphs
-	local F, nativeUi, tr, S = B.F, B.nativeUi, B.tr, B.S
+	local F, tr, S = B.F, B.tr, B.S
 	local vec2, terrainZ, markerRadius, isEnd = B.vec2, B.terrainZ, B.markerRadius, B.isEnd
 	local halfWidth, slopeLimit, currentPlan, aboveGround = B.halfWidth, B.slopeLimit, B.currentPlan, B.aboveGround
 	local controlsAt, SPAN_BUTTON, spanOf, shapeOf = B.controlsAt, B.SPAN_BUTTON, B.spanOf, B.shapeOf
@@ -520,12 +520,8 @@ return function(B)
 			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end
 		placeSigns(bag, heights, taken)
-		if nativeUi() then
-			S.nativeSigns = { slopes, speeds }
-		else
-			placeSigns(bag, slopes, taken)
-			placeSigns(bag, speeds, taken)
-		end
+		placeSigns(bag, slopes, taken)
+		placeSigns(bag, speeds, taken)
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
 		-- The open menu over everything: a list of its choices, each with its picture and its name. The
 		-- one in force has its colour, the one under the cursor is lit.
