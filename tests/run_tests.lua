@@ -450,9 +450,14 @@ end
 -- then to the choice in the menu, and clicks it; false when the menu does not offer the choice.
 local KINDS = { ground = true, bridge = true, tunnel = true }
 local function hover(i, what)
+	exports.closeMenu()
 	frame()
 	local c = exports.spanControls()[what .. i]
 	world.cursor = aim(c.x, c.y, c.z)
+	frame()
+	-- the menu opens on a click, not under the passing cursor
+	if next(exports.menuControls()) ~= nil then error("menu open without a click") end
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
 	frame(); frame()
 end
 local function choose(i, name)
@@ -698,7 +703,7 @@ local function hint()
 end
 local function drawn() return #parts(frame()).EdgeRenderable.edges end
 hover(1, "span")
-check(hint() == "Ground: the track lies on the terrain.", "menu: the cursor on the button opens it, the first choice under the cursor (" .. hint() .. ")")
+check(hint() == "Ground: the track lies on the terrain.", "menu: a click on the button opens it, the first choice under the cursor (" .. hint() .. ")")
 local offered = exports.menuControls()
 check(offered["pick:ground"] ~= nil and offered["pick:bridge"] ~= nil and offered["pick:tunnel"] ~= nil, "menu: ground, bridge and tunnel are on offer")
 local kinds = exports.spanControls()
@@ -714,7 +719,19 @@ end
 local lit = drawn()
 world.cursor = { x = 300, y = 2300, z = 100 }
 check(string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
-check(drawn() < lit and next(exports.menuControls()) == nil, "menu: it closes when the cursor leaves (" .. lit .. " / " .. drawn() .. ")")
+check(next(exports.menuControls()) ~= nil, "menu: it stays open when the cursor leaves")
+-- a click beside the menu closes it and does nothing else; so does a right click
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(drawn() < lit and next(exports.menuControls()) == nil and string.find(tip(), "3 waypoints", 1, true) ~= nil, "menu: a click beside it closes it and sets no waypoint (" .. lit .. " / " .. drawn() .. ")")
+hover(1, "span")
+mouse(T.PressedOutside, 2, 10, 10)
+check(mouse(T.Clicked, 2, 10, 10) == true and next(exports.menuControls()) == nil and string.find(tip(), "3 waypoints", 1, true) ~= nil, "menu: a right click closes it and removes nothing")
+mouse(T.Released, 2, 10, 10)
+do
+	local c = exports.spanControls().span1
+	world.cursor = aim(c.x, c.y, c.z)
+	check(hint() == "Click: choose ground, bridge or tunnel for this section." and next(exports.menuControls()) == nil, "menu: the cursor on the button only says what a click does (" .. hint() .. ")")
+end
 world.cursor = aim(0, 2000, 115)
 check(string.find(hint(), "Drag up or down", 1, true) ~= nil, "hover: the height handle says what it does")
 -- a click on the line beside the button still puts a waypoint in

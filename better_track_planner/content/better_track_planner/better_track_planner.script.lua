@@ -2102,6 +2102,10 @@ local function make()
 			return tr("Straight: a straight line between the two waypoints.")
 		elseif choice == "parallel" then
 			return tr("Parallel: follows the existing track beside it.")
+		elseif spanOf(control) ~= nil then
+			return tr("Click: choose ground, bridge or tunnel for this section.")
+		elseif shapeOf(control) ~= nil then
+			return tr("Click: choose the shape of this section.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -2263,17 +2267,25 @@ local function make()
 			clearPath()
 			return
 		end
+		-- The menu of a section: a click on a choice takes it, a click on a button of a section opens
+		-- that button's menu, and any other click only closes the open menu.
 		local choice = pickOf(control)
 		if choice ~= nil and S.menu ~= nil then
-			if S.menu.what == "kind" then setSpan(S.menu.index, choice) else setShape(S.menu.index, choice) end
+			local menu = S.menu
+			S.menu = nil
+			if menu.what == "kind" then setSpan(menu.index, choice) else setShape(menu.index, choice) end
+			redraw()
 			return
 		end
-		if spanOf(control) ~= nil then
-			cycleSpan(spanOf(control))
+		local section = spanOf(control) or shapeOf(control)
+		if section ~= nil then
+			S.menu = { name = control, index = section, what = spanOf(control) ~= nil and "kind" or "shape" }
+			redraw()
 			return
 		end
-		if shapeOf(control) ~= nil then
-			toggleStraight(shapeOf(control))
+		if S.menu ~= nil then
+			S.menu = nil
+			redraw()
 			return
 		end
 		if control == "reset" then
@@ -2356,6 +2368,13 @@ local function make()
 				if from ~= nil and e.x ~= nil and e.y ~= nil then
 					moved = math.max(math.abs(e.x - from.x), math.abs(e.y - from.y))
 				end
+				-- An open menu closes on a right click, and that is all the click does.
+				if moved <= CLICK_MAX_PX and S.menu ~= nil then
+					S.menu = nil
+					S.lastRemove = os.clock()
+					redraw()
+					return true
+				end
 				-- Released and Clicked may both come for one click.
 				if moved <= CLICK_MAX_PX and os.clock() - S.lastRemove > 0.05 and #S.points > 0 then
 					-- On a waypoint: it is taken out. In the open: drawing stops, the path stays as it is set.
@@ -2436,23 +2455,9 @@ local function make()
 		elseif leadIndex() ~= nil and (S.busy or not S.leading) then
 			dropLead()
 		end
-		-- The cursor on a button of a section opens its menu; the menu stays while the cursor is on it.
-		local menu = S.menu
-		if pickOf(over) == nil then
-			local index = spanOf(over) or shapeOf(over)
-			if index ~= nil then
-				menu = { name = over, index = index, what = spanOf(over) ~= nil and "kind" or "shape" }
-			else
-				menu = nil
-			end
-		end
-		if (menu and menu.name) ~= (S.menu and S.menu.name) then
-			S.menu = menu
-			if menu ~= nil then
-				-- The first choice lies on the button itself.
-				local choices = menuChoices()
-				over = choices and PICK .. choices[1] or over
-			end
+		-- An open menu whose section is gone closes.
+		if S.menu ~= nil and S.points[S.menu.index + 1] == nil then
+			S.menu = nil
 			redraw()
 		end
 		if over ~= S.over then
@@ -2722,6 +2727,7 @@ local function make()
 		},
 		-- Not for the game: what the section after a waypoint is, for the tests: its kind and its shape.
 		levelCrossings = function(on) LEVEL_CROSSINGS = on end,
+		closeMenu = function() S.menu = nil end,
 		lead = function(on)
 			LEAD = on
 			if not on then

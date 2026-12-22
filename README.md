@@ -48,7 +48,7 @@ From the Mod Hub in the game, or by hand:
   them follow that track at once. Choose curve or straight at the section to change that.
 - Move the cursor onto a waypoint to get its buttons above it, in one row: remove | height
   handle (drag) | back to the ground. A right click on a waypoint removes it as well.
-- Beside the middle of each section: its two buttons. Move the cursor onto one and its choices
+- Beside the middle of each section: its two buttons. Click one and its choices
   open as a list, each with its name. The left one makes the section ground, bridge or tunnel; neighbouring sections
   of one kind are one bridge or tunnel. The right one makes it a curve or straight.
 - Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from

@@ -72,7 +72,9 @@
         "Yes": "Yes",
         "the game gave no reason": "the game gave no reason",
         "Click: remove this waypoint. A right click on the waypoint does the same.": "Click: remove this waypoint. A right click on the waypoint does the same.",
-        "Click: set the next waypoint. Right click: stop drawing.": "Click: set the next waypoint. Right click: stop drawing."
+        "Click: set the next waypoint. Right click: stop drawing.": "Click: set the next waypoint. Right click: stop drawing.",
+        "Click: choose ground, bridge or tunnel for this section.": "Click: choose ground, bridge or tunnel for this section.",
+        "Click: choose the shape of this section.": "Click: choose the shape of this section."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -147,6 +149,8 @@
         "Yes": "Ja",
         "the game gave no reason": "das Spiel nannte keinen Grund",
         "Click: remove this waypoint. A right click on the waypoint does the same.": "Klick: diesen Wegpunkt entfernen. Ein Rechtsklick auf den Wegpunkt tut dasselbe.",
-        "Click: set the next waypoint. Right click: stop drawing.": "Klick: nächsten Wegpunkt setzen. Rechtsklick: Zeichnen beenden."
+        "Click: set the next waypoint. Right click: stop drawing.": "Klick: nächsten Wegpunkt setzen. Rechtsklick: Zeichnen beenden.",
+        "Click: choose ground, bridge or tunnel for this section.": "Klick: Gelände, Brücke oder Tunnel für diesen Abschnitt wählen.",
+        "Click: choose the shape of this section.": "Klick: Form dieses Abschnitts wählen."
     }
 }
