@@ -104,7 +104,13 @@ git clone https://github.com/hubkev/tf3-better-track-planner.git
 | Path | Contents |
 | --- | --- |
 | `better_track_planner/` | The mod, exactly as the game loads and uploads it |
-| `better_track_planner/content/better_track_planner/better_track_planner.script.lua` | The tool: input, overlay, preview, build |
+| `better_track_planner/content/better_track_planner/better_track_planner.script.lua` | Entry: loads the modules below, holds the toolbar |
+| `better_track_planner/content/better_track_planner/btp_core.lua` | Log, settings, shared state, what is read from the game |
+| `better_track_planner/content/better_track_planner/btp_path.lua` | The path: snapping to tracks and streets, sections, crossings, the plan |
+| `better_track_planner/content/better_track_planner/btp_edit.lua` | Working on the path: places of buttons, picking, changes |
+| `better_track_planner/content/better_track_planner/btp_build.lua` | The proposal to the game: build, preview, what the game refuses |
+| `better_track_planner/content/better_track_planner/btp_draw.lua` | The drawing over the world: lines, signs, buttons, menu |
+| `better_track_planner/content/better_track_planner/btp_input.lua` | Texts at the cursor, mouse, the step of each frame, the recipe |
 | `better_track_planner/content/better_track_planner/tp_geometry.lua` | Path geometry: curves, height profile, crossings (no game API) |
 | `better_track_planner/content/better_track_planner/tp_glyphs.lua` | Digits and icons of the overlay (generated, see below) |
 | `better_track_planner/strings.json` | Texts, English and German |

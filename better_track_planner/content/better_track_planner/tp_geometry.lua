@@ -587,41 +587,13 @@ function M.plan(points, opts, heightAt)
 	local last = addNode(1, 0, not pts[1].via and pts[1].index or nil)
 	for i = 1, n - 1 do
 		-- The stretches of the span: from waypoint to waypoint, cut at its level crossings.
-		-- opts.crossingStub: the path gets a node of its own that far before and after each crossing,
-		-- so the edges that end at the crossing have that length. Without it they are as long as the
-		-- path's other edges. (The game takes some crossings only with edges of one length or
-		-- another; the script tries them.)
 		local cuts = { { t = 0 } }
-		local sp = spans[i]
-		local function tAt(length)
-			local lo, hi = 0, 1
-			for _ = 1, 30 do
-				local mid = (lo + hi) / 2
-				if lengthAt(sp, mid) < length then lo = mid else hi = mid end
-			end
-			return (lo + hi) / 2
-		end
-		local list = onStreet[i] or {}
-		local stub = opts.crossingStub
-		local reached = 0
-		for k, c in ipairs(list) do
-			local here = lengthAt(sp, c.t)
-			local nextAt = list[k + 1] ~= nil and lengthAt(sp, list[k + 1].t) or sp.length
-			if stub ~= nil and here - stub - reached >= 3 then cuts[#cuts + 1] = { t = tAt(here - stub), stub = true } end
-			cuts[#cuts + 1] = c
-			reached = here
-			if stub ~= nil and nextAt - (here + stub) >= (list[k + 1] ~= nil and stub + 3 or 3) then
-				cuts[#cuts + 1] = { t = tAt(here + stub), stub = true }
-				reached = here + stub
-			end
-		end
+		for _, c in ipairs(onStreet[i] or {}) do cuts[#cuts + 1] = c end
 		cuts[#cuts + 1] = { t = 1 }
 		for part = 1, #cuts - 1 do
 		local ta, tb = cuts[part].t, cuts[part + 1].t
 		local partLength = lengthAt(spans[i], tb) - lengthAt(spans[i], ta)
 		local count = math.max(1, math.floor(partLength / edgeLength + 0.5))
-		-- From a crossing to the node set beside it is one edge, whatever its length.
-		if (cuts[part].edge ~= nil and cuts[part + 1].stub) or (cuts[part].stub and cuts[part + 1].edge ~= nil) then count = 1 end
 		for k = 1, count do
 			local t0, t1 = ta + (tb - ta) * (k - 1) / count, ta + (tb - ta) * k / count
 			if k == count then t1 = tb end
@@ -631,7 +603,7 @@ function M.plan(points, opts, heightAt)
 				local c = cuts[part + 1]
 				local q = plan.nodes[node]
 				q.x, q.y, q.z = c.x, c.y, c.z
-				q.crossing = { edge = c.edge, u = c.u, node = c.node, sin = c.sin, d0 = c.d0, d1 = c.d1, what = c.what }
+				q.crossing = { edge = c.edge, u = c.u, node = c.node }
 			end
 			local a, b = plan.nodes[last], plan.nodes[node]
 			local edge = { n0 = last, n1 = node, length = b.s - a.s, span = pts[i].index, kind = "ground", maxSlope = 0 }

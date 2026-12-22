@@ -1,0 +1,526 @@
+-- Better Track Planner, what the other modules stand on: the log, the settings, the shared state
+-- of the path, and what is read from the game (ground, camera, edges, docks, bridge, tunnel and
+-- track types).
+--
+-- One of the modules of better_track_planner.script.lua, which loads them in order and hands each
+-- the table B: what the modules before it share (the first lines below) and what this one adds for
+-- those after it (the last lines). Plain Lua 5.1; no global variables.
+return function(B)
+	local MOD = "better_track_planner"
+	local TAG = "[BetterTrackPlanner] "
+	local RECIPE = "TrackPathPlannerAction"
+
+	local function optional(path)
+		local ok, module = pcall(ug_require, path)
+		if ok then return module end
+		return nil
+	end
+
+	local react = ug_require("::/gui/main/react.lua")
+	local builtin = ug_require("::/gui/main/builtin.lua")
+	local geo = ug_require(MOD .. "::/better_track_planner/tp_geometry.lua")
+	local glyphs = ug_require(MOD .. "::/better_track_planner/tp_glyphs.lua")
+	local constructionUi = optional("::/gui/construction/construction_react_util.tl")
+	-- The game's own list of bridges and tunnels for the menu (icons, names, year, speed).
+	local menuCategoryUtil = optional("::/gui/main/menu_category_util.tl")
+
+	-- The trial of the game's own buttons and labels on the path (mod.json param "btp_native").
+	local N = { KEY = "btp_native", asked = false, on = false }
+	-- Functions that an earlier module calls and a later one defines (the places of buttons are needed
+	-- to pick them, and depend on how things are drawn).
+	local F = {}
+
+	-- The trial: with the mod setting on, the buttons at the end of the path and the signs for speed
+	-- and slope are the game's own buttons and labels, set on the screen where their places in the
+	-- world show, instead of being drawn from lines. Read once: a setting changes only with a reload.
+	local function nativeUi()
+		if not N.asked then
+			N.asked = true
+			pcall(function()
+				local mine = api.engine.config.getModParams()[MOD]
+				N.on = mine ~= nil and mine[N.KEY] == 2
+			end)
+		end
+		return N.on
+	end
+
+	-- The log (stdout.txt of the game). A failure inside the mod is always written, each one once.
+	-- Everything else is written only while the mod setting "Debug log" is on, which is read on every
+	-- use: it is only asked when there is a line to write.
+	local LOG_KEY, LOG_ON = "btp_log", 2   -- mod.json param; settings reach scripts as 1-based indices
+	local warned = {}
+
+	local function debugOn()
+		local ok, on = pcall(function()
+			local mine = api.engine.config.getModParams()[MOD]
+			return mine ~= nil and mine[LOG_KEY] == LOG_ON
+		end)
+		return ok and on == true
+	end
+
+	local function warn(text)
+		text = tostring(text)
+		if warned[text] then return end
+		warned[text] = true
+		pcall(print, TAG .. text)
+	end
+
+	local function say(text)
+		if debugOn() then pcall(print, TAG .. tostring(text)) end
+	end
+
+	-- The game's translation of a text (strings.json), or the text itself.
+	local function tr(text)
+		local ok, out = pcall(function() return _(text) end)
+		if ok and type(out) == "string" and out ~= "" then return out end
+		return text
+	end
+
+	-- Events from the toolbar to the recipe.
+	local EV_PARAM = "TrackPathPlanner.param"
+
+	-- Toolbar keys.
+	local KEY_TRACK = "tpp_track"
+	local KEY_CATENARY = "tpp_catenary"
+	local KEY_SLOPE = "tpp_slope"
+	local KEY_BRIDGE = "tpp_bridge"
+	local KEY_TUNNEL = "tpp_tunnel"
+	local KEY_UNDERGROUND = "undergroundMode"   -- the game's own key: its hotkey for the view finds it
+
+	local TRACK_TYPES = { "simple", "standard", "high_speed" }
+	local TRACK_LABELS = { "Simple track", "Standard track", "High-speed track" }
+	-- Slider numbers are the slope limit in 1/100 %: 250 is 2.5 %. No number is as small as an index.
+	local SLOPES = { 100, 150, 200, 250, 300, 350, 400, 500, 600 }
+	local SLOPE_DEFAULT = 4
+	-- Outside the marked bridges and tunnels: a part of the track this far above the ground is a bridge,
+	-- this far below it a tunnel, metres. That is for ramps and for waypoints raised by hand.
+	local BRIDGE_FROM = 4
+	-- A tunnel needs ground above it: the game's own track tool starts its tunnels 9 m down. Less deep,
+	-- the track runs in a cutting, also inside a marked tunnel.
+	local TUNNEL_FROM = 9
+
+	local EDGE_LENGTH = 40      -- target length of one track edge, metres
+	local SNAP_MIN = 8          -- smallest reach of docking, metres; it grows with the camera height
+	local SPLIT_MIN = 6         -- a dock on a track keeps this distance to the ends of that track, metres
+	local HINT_MAX = 40         -- most dock hints drawn at once
+	local STREET_GAP = 1.0      -- between the edge of a street and the bed of a track beside it, metres
+	local CAMERA_PACE = 0.08    -- seconds between two redraws for a moving camera
+	local LEAD_START = 7        -- the path leads to the cursor only this many marker radii away from the last waypoint
+	local SIDE_ZOOM = 2         -- a waypoint snaps beside a track while a marker is at most this many track distances wide
+	local FOLLOW_STEP = 45      -- a section that follows a track is led through a point every so many metres
+	local HEIGHT_STEP = 1       -- metres per press of the height buttons
+	local HEIGHT_GRID = 0.5     -- a height dragged at the waypoint moves in these steps, metres
+	local GROUND_CATCH = 0.75   -- a height dragged this close to the ground is the ground again, metres
+	-- The game's own track tool takes 12 m as the least height of a bridge over a track.
+	local CLEAR_BRIDGE = 12     -- a marked bridge passes this far above what it crosses, metres
+	local CLEAR_TUNNEL = 12     -- a marked tunnel passes this far below what it crosses, metres
+	local SPEED_COEFFS = { 0.85, 30, 0.6 }   -- curve speed of the game's tracks, where the template tells none
+	-- What is under the mouse is found by the angle, seen from the camera, between the mouse and the
+	-- thing: that is its distance on the screen, at every camera angle. A waypoint ring is 0.02 wide.
+	local PICK_ANGLE = 0.03     -- a press this close to a waypoint takes it, radians
+	local LINE_ANGLE = 0.012    -- a press this close to the curve puts a waypoint on it, radians
+	local HANDLE_LIFT = 2.5     -- the height handle floats this many marker radii above its waypoint
+	local CLICK_MAX_PX = 6      -- a right click that moved further is a camera drag
+	local BUILD_TIMEOUT = 20    -- seconds without an answer of the game
+	local PREVIEW_PACE = 0.25   -- seconds between two track previews while a waypoint is dragged
+	local HINT_PACE = 0.12      -- seconds between two looks for dock hints
+	local SEGMENT_TRACK = 1     -- SegmentAndEntity.type of a track
+	local SEGMENT_STREET = 0    -- and of a street
+
+	-- ---------------------------------------------------------------- shared state
+
+	local S = {
+		-- { x, y (as placed), z (fixed height, nil: on the ground), mark ("bridge" | "tunnel": a bridge or
+		-- tunnel starts or ends here), snap (dock), ex, ey, ez (in effect) }
+		points = {},
+		levelCrossings = true,   -- sections on the ground are joined to the streets and tracks they cross
+		lead = true,             -- while drawing, the path runs on to the cursor
+		selected = nil,   -- index into points
+		dragging = false,
+		-- { mode = "move", ox, oy } or { mode = "height", offset } or, looking straight down,
+		-- { mode = "height", flat = true, x, y, fx, fy, startZ }
+		drag = nil,
+		version = 0,      -- goes up with every change of the path or of a setting
+		draw = 0,         -- goes up with every change that the world layer must draw
+		params = {},      -- toolbar values by key
+		status = nil,     -- last message of a build
+		busy = false,     -- a build command is under way
+		busySince = 0,
+		layerUp = false,
+		rmb = nil,        -- screen position of the right button press
+		lastRemove = -1,
+		plan = nil, planVersion = -1,
+		preview = nil,    -- { proposal, id }: what the game draws as tracks
+		previewVersion = -1, previewAt = -1, previewSerial = 0,
+		info = nil,       -- what the game says of the preview: { id, costs, messages, entities }
+		infoKey = nil,
+		hints = {},       -- track nodes near the cursor
+		hover = nil,      -- the dock under the cursor
+		hintKey = "", hintAt = -1,
+	}
+
+	local function redraw()
+		S.draw = S.draw + 1
+	end
+
+	local function bump()
+		S.version = S.version + 1
+		S.changedAt = os.clock()
+		redraw()
+	end
+
+	local function setStatus(text)
+		S.status = text
+		if text ~= nil then say(text) end
+		redraw()
+	end
+
+	-- ---------------------------------------------------------------- game reads
+
+	local function vec2(x, y)
+		return api.type.Vec2f.new(x, y)
+	end
+
+	local function vec3(x, y, z)
+		return api.type.Vec3f.new(x, y, z)
+	end
+
+	local function plain(v)
+		return { x = v.x, y = v.y, z = v.z }
+	end
+
+	local function terrainZ(x, y)
+		local ok, h = pcall(function() return api.engine.terrain.getHeightAt(vec2(x, y)) end)
+		if ok and type(h) == "number" then return h end
+		return 0
+	end
+
+	local function cursor()
+		local ok, pos = pcall(function()
+			if not api.gui.mouse.hasTerrainPosition() then return nil end
+			local p = api.gui.mouse.getTerrainPosition()
+			return { x = p.x, y = p.y, z = p.z }
+		end)
+		if ok then return pos end
+		return nil
+	end
+
+	-- Size of the waypoint markers and of the click target, in metres: larger when the camera is far away.
+	local function markerRadius()
+		local ok, h = pcall(function() return api.gui.camera.getHeightAboveTerrain() end)
+		if not ok or type(h) ~= "number" then return 6 end
+		local r = h * 0.02
+		if r < 4 then r = 4 elseif r > 40 then r = 40 end
+		return r
+	end
+
+	local function snapRadius()
+		return math.max(SNAP_MIN, markerRadius() * 1.5)
+	end
+
+	-- The line of sight through the mouse: from the camera through the ground under the cursor.
+	-- { ox, oy, oz (camera), dx, dy, dz (unit direction) }; nil when the game does not tell the camera.
+	local function mouseRay(pos)
+		pos = pos or cursor()
+		if pos == nil then return nil end
+		local ok, ray = pcall(function()
+			local eye = api.gui.camera.getEye()
+			local dx, dy, dz = pos.x - eye.x, pos.y - eye.y, pos.z - eye.z
+			local l = math.sqrt(dx * dx + dy * dy + dz * dz)
+			if l < 1e-3 then return nil end
+			return { ox = eye.x, oy = eye.y, oz = eye.z, dx = dx / l, dy = dy / l, dz = dz / l }
+		end)
+		if ok then return ray end
+		return nil
+	end
+
+	-- The angle between the line of sight and a place, seen from the camera; nil behind the camera.
+	local function rayAngle(ray, x, y, z)
+		local vx, vy, vz = x - ray.ox, y - ray.oy, z - ray.oz
+		local t = vx * ray.dx + vy * ray.dy + vz * ray.dz
+		if t <= 1e-3 then return nil end
+		local px, py, pz = vx - ray.dx * t, vy - ray.dy * t, vz - ray.dz * t
+		return math.sqrt(px * px + py * py + pz * pz) / t
+	end
+
+	-- The smallest angle between the line of sight and the straight piece from a to b ({ x, y, z }),
+	-- and where on the piece that is (0 at a, 1 at b); nil behind the camera.
+	local function raySegment(ray, a, b)
+		local ex, ey, ez = b.x - a.x, b.y - a.y, b.z - a.z
+		local rx, ry, rz = ray.ox - a.x, ray.oy - a.y, ray.oz - a.z
+		local bb = ray.dx * ex + ray.dy * ey + ray.dz * ez
+		local c = ex * ex + ey * ey + ez * ez
+		local d = ray.dx * rx + ray.dy * ry + ray.dz * rz
+		local e = ex * rx + ey * ry + ez * rz
+		local denom = c - bb * bb
+		local u = denom > 1e-9 and (e - bb * d) / denom or 0
+		if u < 0 then u = 0 elseif u > 1 then u = 1 end
+		local angle = rayAngle(ray, a.x + ex * u, a.y + ey * u, a.z + ez * u)
+		return angle, u
+	end
+
+	-- The height at which the line of sight passes the upright line through (x, y); nil when looking
+	-- straight down, where every height is on the line of sight.
+	local function heightOnUpright(ray, x, y)
+		local denom = 1 - ray.dz * ray.dz
+		if denom < 0.03 then return nil end
+		local rx, ry, rz = ray.ox - x, ray.oy - y, ray.oz
+		local d = ray.dx * rx + ray.dy * ry + ray.dz * rz
+		return (ray.dz * d - rz) / -denom
+	end
+
+	local function isTrack(edge)
+		local ok, yes = pcall(function() return edge.roadType == api.type.enum.RoadType.TRACK end)
+		return ok and yes == true
+	end
+
+	local function component(id, kind)
+		return api.engine.getComponent(id, api.type.ComponentType[kind])
+	end
+
+	local function trackEdgesAt(node)
+		local ok, list = pcall(function() return api.engine.system.streetSystem.getNodeTrackSegments(node) end)
+		if ok and list ~= nil then return list end
+		return {}
+	end
+
+	-- The ends and tangents of an existing edge, as plain tables.
+	local function edgeCurve(edge)
+		local n0, n1 = component(edge.node0, "BASE_NODE"), component(edge.node1, "BASE_NODE")
+		if n0 == nil or n1 == nil then return nil end
+		return plain(n0.position), plain(edge.tangent0), plain(n1.position), plain(edge.tangent1)
+	end
+
+	-- The signals on a track, each { id, kind, u (its place along the edge, 0 to 1) }: such a track can
+	-- still be laid again in parts, each signal going with the part it stands on, under its own id, as
+	-- the game's tool does when it cuts a track between its signals. nil if anything else stands on the
+	-- edge (a stop, a sign, a waypoint that lines name) or a signal cannot be read: that edge is left
+	-- alone. The place is taken from where the signal stands in the world, if that can be read, so it
+	-- does not matter from which end the game counts.
+	local function signalsOn(edge)
+		local out = {}
+		local objects = edge.objects
+		if objects == nil or #objects == 0 then return out end
+		if not isTrack(edge) then return nil end
+		local ok, good = pcall(function()
+			local SIGNAL = api.type.enum.EdgeObjectType.SIGNAL
+			local WAYPOINT = api.type.Signal.Type.WAYPOINT
+			local p0, t0, p1, t1 = edgeCurve(edge)
+			for k = 1, #objects do
+				local o = objects[k]
+				if o[2] ~= SIGNAL then return false end
+				local c = component(o[1], "EDGE_OBJECT")
+				local list = component(o[1], "SIGNAL_LIST")
+				if c == nil or list == nil or list.signals == nil or #list.signals == 0 then return false end
+				for i = 1, #list.signals do
+					if list.signals[i].type == WAYPOINT then return false end
+				end
+				local u
+				local t = c.transf
+				if p0 ~= nil and t ~= nil and type(t[13]) == "number" then
+					u = geo.nearestOnEdge(p0, t0, p1, t1, t[13], t[14])
+				elseif type(c.param) == "number" then
+					u = c.param
+				else
+					return false
+				end
+				out[#out + 1] = { id = o[1], kind = o[2], u = u }
+			end
+			return true
+		end)
+		if ok and good then return out end
+		return nil
+	end
+
+	-- For every track at the node: the unit direction in which that track would go on beyond the
+	-- node, with the slope in that direction.
+	local function exitsOfNode(node)
+		local exits = {}
+		for _, id in ipairs(trackEdgesAt(node)) do
+			local edge = component(id, "BASE_EDGE")
+			if edge ~= nil then
+				local t, sign = edge.tangent1, 1
+				if edge.node0 == node then t, sign = edge.tangent0, -1 end
+				local l = math.sqrt(t.x * t.x + t.y * t.y)
+				if l > 1e-6 then
+					exits[#exits + 1] = { x = sign * t.x / l, y = sign * t.y / l, slope = sign * t.z / l }
+				end
+			end
+		end
+		return exits
+	end
+
+	-- Where a path can join the tracks near (x, y): the nearest track node within radius, else the
+	-- nearest point of a track without signals. { kind = "node", node } or { kind = "edge", edge, u },
+	-- both with x, y, z and the exits (see exitsOfNode). nil when no track is in reach.
+	local function dockAt(x, y, radius)
+		local ok, found = pcall(function()
+			local octree = api.engine.util.octree
+			local best, bestD
+			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_NODE) or {}) do
+				local comp = component(id, "BASE_NODE")
+				if comp ~= nil then
+					local p = comp.position
+					local d = math.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y))
+					if d <= radius and (bestD == nil or d < bestD) then
+						local exits = exitsOfNode(id)
+						if #exits > 0 then
+							best, bestD = { kind = "node", node = id, x = p.x, y = p.y, z = p.z, exits = exits }, d
+						end
+					end
+				end
+			end
+			if best ~= nil then return best end
+			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
+				local edge = component(id, "BASE_EDGE")
+				-- A track with a stop or a waypoint on it is not split. Signals go with their part.
+				if edge ~= nil and isTrack(edge) and signalsOn(edge) ~= nil then
+					local p0, t0, p1, t1 = edgeCurve(edge)
+					if p0 ~= nil then
+						local u, d = geo.nearestOnEdge(p0, t0, p1, t1, x, y)
+						local length = geo.edgeLength(p0, t0, p1, t1)
+						if d <= radius and (bestD == nil or d < bestD) and u * length >= SPLIT_MIN and (1 - u) * length >= SPLIT_MIN then
+							local pos, der = geo.edgeAt(p0, t0, p1, t1, u)
+							local l = math.sqrt(der.x * der.x + der.y * der.y)
+							if l > 1e-6 then
+								local dx, dy, slope = der.x / l, der.y / l, der.z / l
+								best, bestD = {
+									kind = "edge", edge = id, u = u, x = pos.x, y = pos.y, z = pos.z,
+									exits = { { x = dx, y = dy, slope = slope }, { x = -dx, y = -dy, slope = -slope } },
+								}, d
+							end
+						end
+					end
+				end
+			end
+			return best
+		end)
+		if ok then return found end
+		warn("dock search failed: " .. tostring(found))
+		return nil
+	end
+
+	-- The track nodes within radius of (x, y): where a path can start or end without splitting a track.
+	local function trackNodesNear(x, y, radius)
+		local out = {}
+		pcall(function()
+			for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_NODE) or {}) do
+				if #out >= HINT_MAX then break end
+				if #trackEdgesAt(id) > 0 then
+					local comp = component(id, "BASE_NODE")
+					if comp ~= nil then
+						local p = comp.position
+						out[#out + 1] = { node = id, x = p.x, y = p.y, z = p.z }
+					end
+				end
+			end
+		end)
+		return out
+	end
+
+	-- ---------------------------------------------------------------- bridges, tunnels, track types
+
+	-- The choices of the game's own track tool: "none" first, then what the year offers for rails.
+	-- Each has id (the type's id, -1 for none), name, iconPath, speedLimit. Second result: the index
+	-- of the fastest one, the default. nil when the game's list is not at hand.
+	local function structureObjects(rep, kind)
+		if menuCategoryUtil == nil then return nil end
+		local ok, objects, best = pcall(function()
+			local out = { menuCategoryUtil.createNoObject(kind) }
+			local rail = api.type.enum.Carrier.RAIL
+			for _, object in ipairs(menuCategoryUtil.getAvailableObjectsSorted(rep, api.engine.util.getYear())) do
+				for _, carrier in ipairs(object.carriers or {}) do
+					if carrier == rail then
+						out[#out + 1] = object
+						break
+					end
+				end
+			end
+			local bestIndex
+			for i, object in ipairs(out) do
+				if object.id >= 0 and object.isAutoSelectable ~= false
+					and (bestIndex == nil or (object.speedLimit or 0) > (out[bestIndex].speedLimit or 0)) then
+					bestIndex = i
+				end
+			end
+			return out, bestIndex
+		end)
+		if ok then return objects, best end
+		warn("list of " .. kind .. " types failed: " .. tostring(objects))
+		return nil
+	end
+
+	-- The id of the bridge or tunnel type to build with, -1 for none.
+	local function structureId(key, rep, kind)
+		local v = S.params[key]
+		if type(v) == "number" then return math.floor(v + 0.5) end
+		local objects, best = structureObjects(rep, kind)
+		if objects ~= nil then
+			local object = objects[best or 2] or objects[1]
+			return object and object.id or -1
+		end
+		-- Without the game's list: the first type that is not the placeholder.
+		local id = -1
+		pcall(function()
+			local ids = {}
+			for typeId, name in pairs(rep.getAll()) do
+				if string.find(tostring(name), "placeholder", 1, true) == nil then ids[#ids + 1] = typeId end
+			end
+			table.sort(ids)
+			if ids[1] ~= nil then id = ids[1] end
+		end)
+		return id
+	end
+
+	local function availableIn(template, year)
+		local ok, yes = pcall(function()
+			local a = template.availability
+			if a == nil then return true end
+			local from, to = a.yearFrom or 0, a.yearTo or 0
+			return (from == 0 or year >= from) and (to == 0 or year < to)
+		end)
+		return not ok or yes
+	end
+
+	-- The track template of the toolbar choice, or the nearest simpler one that the year offers.
+	-- Results: resource name, template, index into TRACK_TYPES.
+	local function trackTemplate()
+		local year = api.engine.util.getYear()
+		local wanted = S.params[KEY_TRACK] or 2
+		if TRACK_TYPES[wanted] == nil then wanted = 2 end
+		local catenary = (S.params[KEY_CATENARY] or 1) == 2
+		for typeIndex = wanted, 1, -1 do
+			local base = "::/infrastructure/track/" .. TRACK_TYPES[typeIndex] .. "/" .. TRACK_TYPES[typeIndex]
+			local names = { base .. ".street_template" }
+			if catenary then table.insert(names, 1, base .. "_catenary.street_template") end
+			for _, name in ipairs(names) do
+				local id = api.res.streetTemplateRep.find(name)
+				if id ~= nil and id >= 0 then
+					local template = api.res.streetTemplateRep.get(id)
+					if availableIn(template, year) then return name, template, typeIndex end
+				end
+			end
+		end
+		error(tr("No track type is available in this year."), 0)
+	end
+
+	B.MOD, B.RECIPE, B.optional, B.react = MOD, RECIPE, optional, react
+	B.builtin, B.geo, B.glyphs, B.constructionUi = builtin, geo, glyphs, constructionUi
+	B.menuCategoryUtil, B.N, B.F, B.nativeUi = menuCategoryUtil, N, F, nativeUi
+	B.debugOn, B.warn, B.say, B.tr = debugOn, warn, say, tr
+	B.EV_PARAM, B.KEY_TRACK, B.KEY_CATENARY, B.KEY_SLOPE = EV_PARAM, KEY_TRACK, KEY_CATENARY, KEY_SLOPE
+	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS
+	B.SLOPES, B.SLOPE_DEFAULT, B.BRIDGE_FROM, B.TUNNEL_FROM = SLOPES, SLOPE_DEFAULT, BRIDGE_FROM, TUNNEL_FROM
+	B.EDGE_LENGTH, B.HINT_MAX, B.STREET_GAP, B.CAMERA_PACE = EDGE_LENGTH, HINT_MAX, STREET_GAP, CAMERA_PACE
+	B.LEAD_START, B.SIDE_ZOOM, B.FOLLOW_STEP, B.HEIGHT_STEP = LEAD_START, SIDE_ZOOM, FOLLOW_STEP, HEIGHT_STEP
+	B.HEIGHT_GRID, B.GROUND_CATCH, B.CLEAR_BRIDGE, B.CLEAR_TUNNEL = HEIGHT_GRID, GROUND_CATCH, CLEAR_BRIDGE, CLEAR_TUNNEL
+	B.SPEED_COEFFS, B.PICK_ANGLE, B.LINE_ANGLE, B.HANDLE_LIFT = SPEED_COEFFS, PICK_ANGLE, LINE_ANGLE, HANDLE_LIFT
+	B.CLICK_MAX_PX, B.BUILD_TIMEOUT, B.PREVIEW_PACE, B.HINT_PACE = CLICK_MAX_PX, BUILD_TIMEOUT, PREVIEW_PACE, HINT_PACE
+	B.SEGMENT_TRACK, B.SEGMENT_STREET, B.S, B.redraw = SEGMENT_TRACK, SEGMENT_STREET, S, redraw
+	B.bump, B.setStatus, B.vec2, B.vec3 = bump, setStatus, vec2, vec3
+	B.plain, B.terrainZ, B.cursor, B.markerRadius = plain, terrainZ, cursor, markerRadius
+	B.snapRadius, B.mouseRay, B.rayAngle, B.raySegment = snapRadius, mouseRay, rayAngle, raySegment
+	B.heightOnUpright, B.isTrack, B.component, B.trackEdgesAt = heightOnUpright, isTrack, component, trackEdgesAt
+	B.edgeCurve, B.signalsOn, B.dockAt, B.trackNodesNear = edgeCurve, signalsOn, dockAt, trackNodesNear
+	B.structureObjects, B.structureId, B.trackTemplate = structureObjects, structureId, trackTemplate
+end

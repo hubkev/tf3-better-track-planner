@@ -350,7 +350,7 @@ local reactStub = {
 local function widget(kind) return function(p) p.widget = kind return p end end
 local builtinStub = {
 	Selector = widget("Selector"), EdgeRenderable = widget("EdgeRenderable"), ActionTooltip = widget("ActionTooltip"),
-	FullScreenComponent = widget("FullScreenComponent"), FloatingLayout = widget("FloatingLayout"), FloatingLayoutChild = widget("FloatingLayoutChild"), Button = widget("Button"),
+	FullScreenComponent = widget("FullScreenComponent"), FloatingLayout = widget("FloatingLayout"), FloatingLayoutChild = widget("FloatingLayoutChild"), Button = widget("Button"), Component = widget("Component"),
 	ActionDescriptor = widget("ActionDescriptor"), ProposalViewer = widget("ProposalViewer"), LayerConfig = widget("LayerConfig"), BoxLayout = widget("BoxLayout"), TextView = widget("TextView"),
 	type = { Orientation = { Horizontal = "H" }, EdgeRenderable = { Edge = { new = function(g) return { geometry = g } end } } },
 }
@@ -360,6 +360,8 @@ rawset(_G, "ug_require", function(path)
 	if path == "::/gui/construction/construction_react_util.tl" then return { SimpleTooltipRecipe = function() end } end
 	if path == "better_track_planner::/better_track_planner/tp_geometry.lua" then return geo end
 	if path == "better_track_planner::/better_track_planner/tp_glyphs.lua" then return dofile(CONTENT .. "/better_track_planner/tp_glyphs.lua") end
+	local module = string.match(path, "^better_track_planner::/better_track_planner/(btp_[%w_]+%.lua)$")
+	if module ~= nil then return dofile(CONTENT .. "/better_track_planner/" .. module) end
 	if path == "::/gui/main/menu_category_util.tl" then
 		return {
 			createNoObject = function(kind) return { id = -1, name = "No " .. kind, speedLimit = 0 } end,
@@ -1391,7 +1393,7 @@ do
 	check(signs >= 2, "game UI: the signs for slope and speed are labels (" .. signs .. ")")
 	-- the layout the recipe makes of them
 	local layout = ui.recipe(ui.param)
-	check(layout ~= nil and #layout.children == #items, "game UI: one child for each item")
+	check(layout ~= nil and layout.mouseTransparent == true and #layout.layout.children == #items, "game UI: one child for each item, in a layer that lets the mouse through")
 	-- the game's button builds
 	local before = #world.sent
 	byName.build.onClick()
@@ -1539,8 +1541,8 @@ do
 	exports.lead(false)
 end
 
--- A level crossing the game refuses with nothing in the way: too close to the end of its piece of
--- street for its angle, and the text says how far it has to be.
+-- A street laid again in parts: the build's settings, and what counts when the game's preview and the
+-- game's check of the build disagree.
 do
 	byKey.tpp_clear.onChangeFn(1)
 	world.nodes[140] = { position = { x = 300, y = 9900, z = 100 } }
@@ -1570,32 +1572,14 @@ do
 	-- from here on this game refuses it either way
 	world.verdict = function() return { costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } } end
 	byKey.tpp_clear.onChangeFn(1)
-	-- at 45 degrees, 20 m from the street's end: 17.5 / tan(45) + 2.6 = 20.1 m are needed
-	click(180, 9800); click(420, 10040)
-	world.cursor = { x = 300, y = 9700, z = 100 }
-	frame()
-	local view = parts(frame()).ProposalViewer
-	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
-	frame()
-	local list = exports.faults()
-	check(#list == 1 and string.find(list[1].text, "has to be 20 m from the end of this piece of street, it is 20 m", 1, true) ~= nil and near(list[1].x, 300, 1e-6) and near(list[1].y, 9920, 0.5),
-		"crossing too near the end: marked at the crossing, with the room it needs (" .. (list[1] and list[1].text or "none") .. ")")
-	-- with room enough, the game's refusal has no known reason: said so, and no room is made up
+	-- refused either way and nothing in the way: the crossing is marked, and no reason is made up
 	byKey.tpp_clear.onChangeFn(1)
 	click(100, 9800); click(500, 10200)
 	frame()
 	view = parts(frame()).ProposalViewer
 	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
 	frame()
-	-- with the debug log on, a right click in the open puts the refused crossing to the game in several ways
-	world.logSetting = 2
-	world.checked = 0
-	local t0 = os.clock()
-	while os.clock() - t0 < 0.35 do end
-	world.cursor = { x = 300, y = 9700, z = 100 }
-	exports.lead(false)
-	mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
-	check(world.checked >= 9, "trials: each way of laying the crossing is put to the game's check (" .. world.checked .. ")")
+	local list
 	list = exports.faults()
 	check(#list == 1 and string.find(list[1].text, "gives no reason", 1, true) ~= nil, "crossing with room: the refusal is passed on as it is (" .. (list[1] and list[1].text or "none") .. ")")
 	world.verdict = nil
