@@ -158,6 +158,7 @@ local function make()
 
 	local function bump()
 		S.version = S.version + 1
+		S.changedAt = os.clock()
 		redraw()
 	end
 
@@ -945,7 +946,7 @@ local function make()
 			local ok, plan = pcall(geo.plan, geoPoints(), {
 				edgeLength = EDGE_LENGTH, maxSlope = slopeLimit(),
 				sections = marked, clearBridge = CLEAR_BRIDGE, clearTunnel = CLEAR_TUNNEL,
-				curves = curvesNear, levelCrossings = LEVEL_CROSSINGS,
+				curves = curvesNear, levelCrossings = LEVEL_CROSSINGS, crossingStub = S.stub,
 				bridgeFrom = bridgeId >= 0 and from or math.huge,
 				tunnelFrom = tunnelId >= 0 and TUNNEL_FROM or math.huge,
 				speed = speed.max ~= nil and speed or nil,
@@ -1247,6 +1248,7 @@ local function make()
 	local function clearPath()
 		S.points, S.selected, S.dragging, S.drag = {}, nil, false, nil
 		S.leading = false
+		S.stub = nil
 		bump()
 	end
 
@@ -1742,6 +1744,12 @@ local function make()
 		local key = id .. "|" .. tostring(info.costs) .. "|" .. table.concat(info.messages, ";") .. "|" .. #info.entities
 		if key ~= S.infoKey and S.preview ~= nil and S.preview.id == id then
 			S.info, S.infoKey = info, key
+			-- Refused with a crossing in the path and nothing in the way: other lengths of the path's
+			-- edges at the crossing are tried, once the path rests (tryCrossings).
+			if #info.messages > 0 and #info.entities == 0 and S.triedAt ~= S.version then
+				local plan = currentPlan()
+				if plan ~= nil and #(plan.levelCrossings or {}) > 0 then S.tryAt = S.version end
+			end
 			if #info.messages == 0 then
 				say("preview: the game accepts it")
 			else
@@ -1784,6 +1792,54 @@ local function make()
 			S.hintKey, S.hints, S.hover = key, hints, hover
 			redraw()
 		end
+	end
+
+	-- The game takes a crossing on the ground only with some lengths of the path's edges that end at
+	-- it, and which, depends on the angle and on how far the crossing is from the ends of the crossed
+	-- street. (Seen in the game: with edges of 40 m, flat crossings near an end of the street were
+	-- refused; with edges of 8 m all were.) The rule is not known, so the game is asked: each length
+	-- in CROSSING_EDGES is laid out and put to the game's own check, without building, and the first
+	-- it accepts stays for this path. `false` is the usual length of the path's edges.
+	local CROSSING_EDGES = { false, 24, 60, 14 }
+	local function tryCrossings()
+		local proposals = api.engine.util.proposal
+		if not (proposals ~= nil and proposals.makeProposalData ~= nil) then
+			say("crossing trial: the game offers no check of a proposal")
+			return
+		end
+		local original = S.stub or false
+		local found = false
+		for _, length in ipairs(CROSSING_EDGES) do
+			if length ~= original and not found then
+				S.stub = length or nil
+				S.version = S.version + 1
+				local verdict = "no plan"
+				local plan = currentPlan()
+				if plan ~= nil and #plan.edges > 0 then
+					local ok, proposal, context = pcall(makeProposal, plan, true)
+					if not ok then
+						verdict = tostring(proposal)
+					else
+						local checked, data = pcall(proposals.makeProposalData, proposal, context)
+						if not checked or data == nil then
+							verdict = "check failed: " .. tostring(data)
+						else
+							local messages = {}
+							pcall(function()
+								for _, m in ipairs(data.errorState.messages or {}) do messages[#messages + 1] = tostring(m) end
+							end)
+							verdict = #messages == 0 and "accepted" or table.concat(messages, "; ")
+						end
+					end
+				end
+				say(string.format("crossing trial: path edges of %s at the crossings: %s", length and (length .. " m") or "the usual length", verdict))
+				found = verdict == "accepted"
+			end
+		end
+		if not found then S.stub = original or nil end
+		S.version = S.version + 1
+		S.triedAt = S.version
+		redraw()
 	end
 
 	local shownLength   -- set with the units, further down
@@ -2796,6 +2852,16 @@ local function make()
 		if S.busy and os.clock() - S.busySince > BUILD_TIMEOUT then
 			S.busy = false
 			setStatus(tr("Not built: the game gave no answer."))
+		end
+		-- A crossing the game refused: other lengths of edge are tried when the path has rested a moment.
+		if S.tryAt ~= nil then
+			if S.tryAt ~= S.version then
+				S.tryAt = nil
+			elseif not S.dragging and not S.busy and os.clock() - (S.changedAt or 0) > 0.3 then
+				S.tryAt = nil
+				local ok, err = pcall(tryCrossings)
+				if not ok then warn("crossing trial failed: " .. tostring(err)) end
+			end
 		end
 		if S.dragging and S.selected ~= nil and S.drag ~= nil then
 			local p = S.points[S.selected]
