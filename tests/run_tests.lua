@@ -195,7 +195,9 @@ rawset(_G, "api", {
 		SimpleProposal = { new = function() return { streetProposal = {} } end },
 		LayerConfig = { new = function() return {} end },
 		Context = ctor(), PlayerOwned = ctor(),
-		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", BASE_EDGE_STREET = "BASE_EDGE_STREET", PLAYER_OWNED = "PLAYER_OWNED" },
+		LaneConnection = { new = function() return {} end },
+		BaseNodeLaneConnectionAndEntity = { new = function() return {} end },
+		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", BASE_EDGE_STREET = "BASE_EDGE_STREET", PLAYER_OWNED = "PLAYER_OWNED", BASE_NODE_CONFIG = "BASE_NODE_CONFIG" },
 		enum = {
 			Carrier = { ROAD = 0, RAIL = 1 },
 			RoadType = { STREET = 0, TRACK = 1 }, BaseEdgeType = { NORMAL = 0, BRIDGE = 1, TUNNEL = 2 },
@@ -208,6 +210,14 @@ rawset(_G, "api", {
 		terrain = { getHeightAt = terrain },
 		getComponent = function(id, kind)
 			if kind == "BASE_NODE" then return world.nodes[id] end
+			if kind == "BASE_NODE_CONFIG" then
+				-- a copy, as the game hands out
+				local c = world.configs and world.configs[id]
+				if c == nil then return nil end
+				local copy = {}
+				for k, v in pairs(c) do copy[k] = v end
+				return copy
+			end
 			if kind == "PLAYER_OWNED" then return world.edges[id] and not world.edges[id].town and { player = 9 } or nil end
 			if kind == "BASE_EDGE_STREET" then return world.edges[id] and world.edges[id].roadType == 0 and { tramTrackType = 3 } or nil end
 			local e = world.edges[id]
@@ -1009,8 +1019,9 @@ do
 	world.nodes[90] = { position = { x = 300, y = 4900, z = 102 } }
 	world.nodes[91] = { position = { x = 300, y = 5100, z = 102 } }
 	world.edges[70] = { roadType = 0, type = 0, town = true, node0 = 90, node1 = 91, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
+	-- switched off, the street is left alone
+	exports.levelCrossings(false)
 	click(0, 5000); click(600, 5000)
-	-- switched off as shipped: the game failed on such a street. The street is left alone then.
 	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: none while switched off (" .. tip() .. ")")
 	byKey.tpp_build.onChangeFn(1)
 	check(#(world.sent[#world.sent].cmd.proposal.streetProposal.edgesToRemove or {}) == 0, "level crossing: switched off, the street is not touched")
@@ -1042,6 +1053,58 @@ do
 	check(owned == 0 and lanes == 2, "level crossing: the street keeps its lanes and gets no owner (" .. owned .. ", " .. lanes .. ")")
 	check(#sp5.edgesToAdd == 16 + 2, "level crossing: eight track edges on each side (" .. #sp5.edgesToAdd .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	check(sp5.nodeConfigsToRemove == nil and sp5.nodeConfigsToAdd == nil, "level crossing: no junction settings touched where the street's ends have none")
+	-- A junction at the street's far end has settings that name the street (edge 70) and another
+	-- edge (71). The game closes on a proposal that takes out an edge such settings still name: they
+	-- go out with the street and come back naming the part of the street that ends there.
+	world.configs = { [91] = {
+		laneConnections = { { segment0 = 70, lane0 = 1, segment1 = 71, lane1 = 0, withRoad = true, withTram = false }, { segment0 = 71, lane0 = 2, segment1 = 70, lane1 = 3, withRoad = true, withTram = true } },
+		crosswalks = { 70, 71 }, doubleSlipSwitch = false, trafficLightPreference = 2, trafficLightConfig = { trafficLightType = 4, states = { "phase" } },
+	} }
+	byKey.tpp_build.onChangeFn(1)
+	local sp6 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local farPart
+	for _, e in ipairs(sp6.edgesToAdd) do
+		if e.type == 0 and e.comp.node1 == 91 then farPart = e.entity end
+	end
+	local out, back = sp6.nodeConfigsToRemove or {}, sp6.nodeConfigsToAdd or {}
+	check(#out == 1 and out[1] == 91, "junction: the settings at the street's end go out with the street")
+	local c = back[1] and back[1].comp
+	check(#back == 1 and back[1].entity == 91 and farPart ~= nil and farPart < 0, "junction: and come back at the same node")
+	check(c ~= nil and c.laneConnections[1].segment0 == farPart and c.laneConnections[1].segment1 == 71 and c.laneConnections[2].segment0 == 71 and c.laneConnections[2].segment1 == farPart,
+		"junction: its turns name the part of the street that ends there, the other edges as before")
+	check(c ~= nil and c.laneConnections[1].lane0 == 1 and c.laneConnections[2].lane1 == 3 and c.laneConnections[2].withTram == true and c.laneConnections[1].withTram == false, "junction: lanes and tram stay")
+	check(c ~= nil and c.crosswalks[1] == farPart and c.crosswalks[2] == 71, "junction: so do its crosswalks")
+	check(c ~= nil and c.trafficLightPreference == 2 and c.trafficLightConfig.trafficLightType == 4 and c.trafficLightConfig.states[1] == "phase", "junction: lights and phases are untouched")
+	check(world.configs[91].laneConnections[1].segment0 == 70, "junction: the game's own record is not written to")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- the preview takes the settings out and puts nothing in
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	local shown = parts(frame()).ProposalViewer.simpleProposal.streetProposal
+	check(#(shown.nodeConfigsToRemove or {}) == 1 and shown.nodeConfigsToAdd == nil and #(shown.edgesToRemove or {}) == 1, "junction: the preview only takes the settings out" .. " (" .. #(shown.nodeConfigsToRemove or {}) .. "," .. tostring(shown.nodeConfigsToAdd) .. "," .. #(shown.edgesToRemove or {}) .. ")")
+	world.configs = nil
+	-- another track on the ground is crossed the same way: a node on it, the track in two parts
+	world.edges[70].roadType = 1
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "track crossing: found where the section crosses a track on the ground (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp7 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local arms = 0
+	local meet
+	for _, nd in ipairs(sp7.nodesToAdd) do
+		local q = nd.comp.position
+		if near(q.x, 300, 1e-6) and near(q.y, 5000, 1e-6) then meet = nd.entity end
+	end
+	for _, e in ipairs(sp7.edgesToAdd) do
+		if e.type == 1 and (e.comp.node0 == meet or e.comp.node1 == meet) then arms = arms + 1 end
+	end
+	check(meet ~= nil and arms == 4 and #(sp7.edgesToRemove or {}) == 1, "track crossing: four track edges meet at one node, the old track is laid again in two parts (" .. arms .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	world.edges[70].roadType = 0
+	-- too flat an angle is no crossing: the game takes that for running side by side
+	byKey.tpp_clear.onChangeFn(1); click(270, 4920); click(330, 5080)
+	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: not at a flat angle (" .. tip() .. ")")
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
 	-- as a bridge the section goes over the street instead
 	choose(1, "bridge")
 	check(string.find(tip(), "Level crossings", 1, true) == nil and string.find(tip(), "Crossings: 1", 1, true) ~= nil, "level crossing: none under a bridge (" .. tip() .. ")")
@@ -1051,7 +1114,6 @@ do
 	byKey.tpp_undo.onChangeFn(1); click(600, 5000)
 	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: not on a street with a stop or sign on it (" .. tip() .. ")")
 	world.edges[70], world.nodes[90], world.nodes[91] = nil, nil, nil
-	exports.levelCrossings(false)
 	byKey.tpp_clear.onChangeFn(1)
 end
 

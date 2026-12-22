@@ -35,10 +35,12 @@ local function make()
 
 	-- The log (stdout.txt of the game). A failure inside the mod is always written, each one once.
 	-- Everything else is written only while the mod setting "Debug log" is on.
-	-- Level crossings are switched off: laying the street again in two parts that meet the track at a
-	-- node made the game fail in its street shapes ("lc.segment0 not found") and close. Until it is
-	-- known how the game wants them, a street is crossed with a bridge or a tunnel only.
-	local LEVEL_CROSSINGS = false
+	-- Crossings on the ground: a section on the ground that crosses a street or another track is
+	-- joined to it at a node, where the street or track is laid again in two parts. With a street that
+	-- is a level crossing, with a track a crossing of tracks. The game makes both of such a node
+	-- itself. (A first version closed the game, "lc.segment0 not found": a junction at the end of the
+	-- street still named the street that was taken out. See junctionSettings in makeProposal.)
+	local LEVEL_CROSSINGS = true
 	local LOG_KEY, LOG_ON = "btp_log", 2   -- mod.json param; settings reach scripts as 1-based indices
 	local warned = {}
 
@@ -750,7 +752,8 @@ local function make()
 
 	-- The existing tracks and streets near a stretch of the path, as curves. Not the tracks the path
 	-- is docked to. For a bridge not the tunnels, for a tunnel not the bridges. For the "ground" only
-	-- what a level crossing can be made with: streets on the ground with no stop or sign on them.
+	-- what can be crossed on the ground: streets and tracks on the ground with no stop, sign or signal
+	-- on them.
 	local function curvesNear(polyline, kind)
 		local curves = {}
 		local ok, err = pcall(function()
@@ -776,7 +779,7 @@ local function make()
 							local edge = component(id, "BASE_EDGE")
 							if edge ~= nil and not (kind == "bridge" and edge.type == types.TUNNEL)
 								and not (kind == "tunnel" and edge.type == types.BRIDGE)
-								and not (kind == "ground" and (isTrack(edge) or edge.type ~= types.NORMAL or #(edge.objects or {}) > 0)) then
+								and not (kind == "ground" and (edge.type ~= types.NORMAL or #(edge.objects or {}) > 0)) then
 								local p0, t0, p1, t1 = edgeCurve(edge)
 								if p0 ~= nil then
 									curves[#curves + 1] = {
@@ -837,7 +840,7 @@ local function make()
 						tostring(c.what), tostring(c.id), c.z, terrainZ(c.x, c.y), c.need or 0, c.have or 0)
 				end
 				for _, c in ipairs(plan.levelCrossings or {}) do
-					parts[#parts + 1] = string.format("level crossing with street %s at %.1f (ground %.1f)", tostring(c.edge), c.z, terrainZ(c.x, c.y))
+					parts[#parts + 1] = string.format("crossing on the ground with %s %s at %.1f (ground %.1f)", tostring(c.what), tostring(c.edge), c.z, terrainZ(c.x, c.y))
 				end
 				local text = table.concat(parts, " | ")
 				if text ~= S.crossingLog then
@@ -1244,7 +1247,7 @@ local function make()
 
 	-- The whole path as one proposal: its edges and nodes, and for an end docked onto a track the
 	-- two halves that replace that track.
-	local function makeProposal(plan)
+	local function makeProposal(plan, preview)
 		local templateName, template = trackTemplate()
 		local kinds = api.type.enum.BaseEdgeType
 		local bridgeIndex = structureId(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge")
@@ -1338,7 +1341,7 @@ local function make()
 
 		-- A track with a dock on it, and a street with a level crossing on it, is removed and laid again
 		-- in parts that meet there.
-		local removed = {}
+		local removed, replaced = {}, {}
 		local nextEdge = -#plan.edges - 1
 		for _, id in ipairs(splitOrder) do
 			local list = splits[id]
@@ -1384,12 +1387,63 @@ local function make()
 				edges[#edges + 1] = entry
 			end
 			removed[#removed + 1] = id
+			replaced[#replaced + 1] = { old = id, node0 = old.node0, first = nextEdge + (#bounds - 1), node1 = old.node1, last = nextEdge + 1 }
+		end
+
+		-- Junction settings. A junction keeps its own record of the lanes that turn into each other
+		-- and of its crosswalks, and names its edges in it. The game cannot read a proposal that takes
+		-- out an edge such a record still names: it closes ("lc.segment0 not found"). So the records
+		-- at both ends of every edge laid again go out with it, and come back naming the part that
+		-- now ends there: lights, phases and all else as they were. The preview only takes them out:
+		-- they draw nothing.
+		local configsOut, configsIn = {}, {}
+		local names, order = {}, {}
+		for _, r in ipairs(replaced) do
+			for _, e in ipairs({ { r.node0, r.first }, { r.node1, r.last } }) do
+				if names[e[1]] == nil then
+					names[e[1]] = {}
+					order[#order + 1] = e[1]
+				end
+				names[e[1]][r.old] = e[2]
+			end
+		end
+		for _, node in ipairs(order) do
+			local config = component(node, "BASE_NODE_CONFIG")
+			if config ~= nil then
+				configsOut[#configsOut + 1] = node
+				if not preview then
+					local renamed = names[node]
+					local turns, walks = {}, {}
+					local lanes, crosswalks = config.laneConnections, config.crosswalks
+					for k = 1, (lanes and #lanes or 0) do
+						local from = lanes[k]
+						local turn = api.type.LaneConnection.new()
+						turn.segment0, turn.lane0 = renamed[from.segment0] or from.segment0, from.lane0
+						turn.segment1, turn.lane1 = renamed[from.segment1] or from.segment1, from.lane1
+						turn.withRoad, turn.withTram = from.withRoad, from.withTram
+						turns[#turns + 1] = turn
+					end
+					for k = 1, (crosswalks and #crosswalks or 0) do
+						walks[#walks + 1] = renamed[crosswalks[k]] or crosswalks[k]
+					end
+					config.laneConnections, config.crosswalks = turns, walks
+					local entry = api.type.BaseNodeLaneConnectionAndEntity.new()
+					entry.entity, entry.comp = node, config
+					configsIn[#configsIn + 1] = entry
+				end
+			end
 		end
 
 		local proposal = api.type.SimpleProposal.new()
 		proposal.streetProposal.nodesToAdd = nodes
 		proposal.streetProposal.edgesToAdd = edges
 		if #removed > 0 then proposal.streetProposal.edgesToRemove = removed end
+		if not preview and #removed > 0 then
+			say(string.format("laid again in parts: edges %s | junction settings carried over at nodes: %s",
+				table.concat(removed, ", "), #configsOut > 0 and table.concat(configsOut, ", ") or "none"))
+		end
+		if #configsOut > 0 then proposal.streetProposal.nodeConfigsToRemove = configsOut end
+		if #configsIn > 0 then proposal.streetProposal.nodeConfigsToAdd = configsIn end
 		local context = api.type.Context.new()
 		context.player = player
 		pcall(function() context.checkTerrainAlignment = true end)
@@ -1467,7 +1521,7 @@ local function make()
 		S.preview, S.info, S.infoKey = nil, nil, nil
 		local plan = currentPlan()
 		if plan ~= nil and #plan.edges > 0 then
-			local ok, proposal = pcall(makeProposal, plan)
+			local ok, proposal = pcall(makeProposal, plan, true)
 			if ok then
 				S.previewSerial = S.previewSerial + 1
 				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial }
