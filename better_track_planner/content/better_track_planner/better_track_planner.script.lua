@@ -1426,9 +1426,30 @@ local function make()
 					for k = 1, (crosswalks and #crosswalks or 0) do
 						walks[#walks + 1] = renamed[crosswalks[k]] or crosswalks[k]
 					end
-					config.laneConnections, config.crosswalks = turns, walks
+					-- What the game hands out cannot be written to ("read only member"): a new record,
+					-- with everything else taken over as it is.
+					local fresh = api.type.BaseNodeConfig.new()
+					fresh.laneConnections = turns
+					fresh.crosswalks = walks
+					fresh.trafficLightPreference = config.trafficLightPreference
+					fresh.doubleSlipSwitch = config.doubleSlipSwitch
+					fresh.userModifiedTrafficLightStates = config.userModifiedTrafficLightStates
+					local lights, had = fresh.trafficLightConfig, config.trafficLightConfig
+					local phases = {}
+					local states = had and had.states
+					for k = 1, (states and #states or 0) do
+						local from = states[k]
+						local phase = api.type.TrafficLightState.new()
+						local locked = {}
+						for j = 1, (from.lockedLanes and #from.lockedLanes or 0) do locked[j] = from.lockedLanes[j] end
+						phase.lockedLanes, phase.duration, phase.minDuration, phase.canSkip = locked, from.duration, from.minDuration, from.canSkip
+						phases[#phases + 1] = phase
+					end
+					lights.states = phases
+					if had ~= nil then lights.trafficLightType = had.trafficLightType end
+					fresh.trafficLightConfig = lights
 					local entry = api.type.BaseNodeLaneConnectionAndEntity.new()
-					entry.entity, entry.comp = node, config
+					entry.entity, entry.comp = node, fresh
 					configsIn[#configsIn + 1] = entry
 				end
 			end

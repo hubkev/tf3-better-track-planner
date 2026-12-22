@@ -196,6 +196,8 @@ rawset(_G, "api", {
 		LayerConfig = { new = function() return {} end },
 		Context = ctor(), PlayerOwned = ctor(),
 		LaneConnection = { new = function() return {} end },
+		BaseNodeConfig = { new = function() return { laneConnections = {}, crosswalks = {}, trafficLightConfig = { states = {}, trafficLightType = -1 } } end },
+		TrafficLightState = { new = function() return {} end },
 		BaseNodeLaneConnectionAndEntity = { new = function() return {} end },
 		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", BASE_EDGE_STREET = "BASE_EDGE_STREET", PLAYER_OWNED = "PLAYER_OWNED", BASE_NODE_CONFIG = "BASE_NODE_CONFIG" },
 		enum = {
@@ -211,12 +213,10 @@ rawset(_G, "api", {
 		getComponent = function(id, kind)
 			if kind == "BASE_NODE" then return world.nodes[id] end
 			if kind == "BASE_NODE_CONFIG" then
-				-- a copy, as the game hands out
+				-- as the game hands it out: it can be read, and not written to
 				local c = world.configs and world.configs[id]
 				if c == nil then return nil end
-				local copy = {}
-				for k, v in pairs(c) do copy[k] = v end
-				return copy
+				return setmetatable({}, { __index = c, __newindex = function(_, k) error("cannot write to read only member '" .. tostring(k) .. "'") end })
 			end
 			if kind == "PLAYER_OWNED" then return world.edges[id] and not world.edges[id].town and { player = 9 } or nil end
 			if kind == "BASE_EDGE_STREET" then return world.edges[id] and world.edges[id].roadType == 0 and { tramTrackType = 3 } or nil end
@@ -1059,7 +1059,8 @@ do
 	-- go out with the street and come back naming the part of the street that ends there.
 	world.configs = { [91] = {
 		laneConnections = { { segment0 = 70, lane0 = 1, segment1 = 71, lane1 = 0, withRoad = true, withTram = false }, { segment0 = 71, lane0 = 2, segment1 = 70, lane1 = 3, withRoad = true, withTram = true } },
-		crosswalks = { 70, 71 }, doubleSlipSwitch = false, trafficLightPreference = 2, trafficLightConfig = { trafficLightType = 4, states = { "phase" } },
+		crosswalks = { 70, 71 }, doubleSlipSwitch = false, trafficLightPreference = 2, userModifiedTrafficLightStates = true,
+		trafficLightConfig = { trafficLightType = 4, states = { { lockedLanes = { 1, 3 }, duration = 20, minDuration = 5, canSkip = true } } },
 	} }
 	byKey.tpp_build.onChangeFn(1)
 	local sp6 = world.sent[#world.sent].cmd.proposal.streetProposal
@@ -1075,7 +1076,9 @@ do
 		"junction: its turns name the part of the street that ends there, the other edges as before")
 	check(c ~= nil and c.laneConnections[1].lane0 == 1 and c.laneConnections[2].lane1 == 3 and c.laneConnections[2].withTram == true and c.laneConnections[1].withTram == false, "junction: lanes and tram stay")
 	check(c ~= nil and c.crosswalks[1] == farPart and c.crosswalks[2] == 71, "junction: so do its crosswalks")
-	check(c ~= nil and c.trafficLightPreference == 2 and c.trafficLightConfig.trafficLightType == 4 and c.trafficLightConfig.states[1] == "phase", "junction: lights and phases are untouched")
+	check(c ~= nil and c.trafficLightPreference == 2 and c.trafficLightConfig.trafficLightType == 4 and c.userModifiedTrafficLightStates == true and c.doubleSlipSwitch == false
+		and #c.trafficLightConfig.states == 1 and c.trafficLightConfig.states[1].lockedLanes[2] == 3 and c.trafficLightConfig.states[1].duration == 20
+		and c.trafficLightConfig.states[1].minDuration == 5 and c.trafficLightConfig.states[1].canSkip == true, "junction: lights and phases are taken over as they are")
 	check(world.configs[91].laneConnections[1].segment0 == 70, "junction: the game's own record is not written to")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
 	-- the preview takes the settings out and puts nothing in
