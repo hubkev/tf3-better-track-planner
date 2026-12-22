@@ -12,6 +12,7 @@ M.PIECES_PER_EDGE = 4   -- straight preview pieces per edge
 M.MIN_SPAN = 1.0        -- waypoints closer than this are one waypoint
 M.TRANSITION = 40       -- length over which the slope changes at the ends of a ramp, metres
 M.CROSSING_ROOM = 12    -- least length of path on both sides of a level crossing, metres
+M.CROSSING_GAP = 4      -- least length of path between two crossings: the tracks of a line lie 5 m apart
 M.CROSSING_SIN = 0.26   -- flatter than about 15 degrees is no crossing: the game takes 12 degrees for running side by side
 
 local function len2(x, y)
@@ -424,7 +425,7 @@ function M.plan(points, opts, heightAt)
 				local streetLength = M.edgeLength(curve.p0, curve.t0, curve.p1, curve.t1)
 				local before = list[#list]
 				if c.sin >= M.CROSSING_SIN and s - knots[i] >= M.CROSSING_ROOM and knots[i + 1] - s >= M.CROSSING_ROOM
-					and (before == nil or s - before.s >= M.CROSSING_ROOM)
+					and (before == nil or s - before.s >= M.CROSSING_GAP)
 					and c.u * streetLength >= M.CROSSING_ROOM / 2 and (1 - c.u) * streetLength >= M.CROSSING_ROOM / 2 then
 					local q = M.edgeAt(curve.p0, curve.t0, curve.p1, curve.t1, c.u)
 					local entry = { t = c.t, s = s, x = q.x, y = q.y, z = q.z, edge = c.id, u = c.u, sin = c.sin, what = c.what }

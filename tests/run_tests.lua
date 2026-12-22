@@ -1103,6 +1103,31 @@ do
 	end
 	check(meet ~= nil and arms == 4 and #(sp7.edgesToRemove or {}) == 1, "track crossing: four track edges meet at one node, the old track is laid again in two parts (" .. arms .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- a line of two tracks, 5 m apart: a crossing with each of them
+	world.nodes[92] = { position = { x = 305, y = 4900, z = 102 } }
+	world.nodes[93] = { position = { x = 305, y = 5100, z = 102 } }
+	world.edges[71] = { roadType = 1, type = 0, node0 = 92, node1 = 93, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 2", 1, true) ~= nil, "track crossing: both tracks of a double line (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp8 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local meets, shortest = {}, math.huge
+	for _, nd in ipairs(sp8.nodesToAdd) do
+		local q = nd.comp.position
+		if near(q.y, 5000, 1e-6) and (near(q.x, 300, 1e-6) or near(q.x, 305, 1e-6)) then meets[nd.entity] = 0 end
+	end
+	for _, e in ipairs(sp8.edgesToAdd) do
+		for _, nd in ipairs({ e.comp.node0, e.comp.node1 }) do
+			if meets[nd] ~= nil then meets[nd] = meets[nd] + 1 end
+		end
+		if meets[e.comp.node0] ~= nil and meets[e.comp.node1] ~= nil then shortest = geo.edgeLength(e.comp.position0, e.comp.tangent0, e.comp.position1, e.comp.tangent1) end
+	end
+	local full = 0
+	for _, count in pairs(meets) do if count == 4 then full = full + 1 end end
+	check(full == 2 and #(sp8.edgesToRemove or {}) == 2, "track crossing: a node of four track edges on each track of the line (" .. full .. ")")
+	check(near(shortest, 5, 0.01), "track crossing: one edge of 5 m joins the two nodes (" .. tostring(shortest) .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	world.edges[71], world.nodes[92], world.nodes[93] = nil, nil, nil
 	world.edges[70].roadType = 0
 	-- too flat an angle is no crossing: the game takes that for running side by side
 	byKey.tpp_clear.onChangeFn(1); click(270, 4920); click(330, 5080)
