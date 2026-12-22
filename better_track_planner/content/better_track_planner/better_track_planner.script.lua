@@ -72,7 +72,6 @@ local function make()
 	local EV_CLEAR = "TrackPathPlanner.clear"
 	local EV_HEIGHT = "TrackPathPlanner.height"
 	local EV_GROUND = "TrackPathPlanner.ground"
-	local EV_MARK = "TrackPathPlanner.mark"
 
 	-- Toolbar keys.
 	local KEY_TRACK = "tpp_track"
@@ -84,7 +83,6 @@ local function make()
 	local undergroundLayer
 	local GROUP_ACTIONS = "tpp-actions"
 	local GROUP_HEIGHT = "tpp-height"
-	local GROUP_MARK = "tpp-mark"
 
 	local TRACK_TYPES = { "simple", "standard", "high_speed" }
 	local TRACK_LABELS = { "Simple track", "Standard track", "High-speed track" }
@@ -513,23 +511,22 @@ local function make()
 		return v / 10000
 	end
 
-	-- The marked bridges and tunnels: each from one marked waypoint to the next one. A mark without a
-	-- partner runs to the end of the path, so a bridge shows while its far end is still to be set.
+	-- The bridges and tunnels: the section after a waypoint has a kind (p.seg: nil for the ground,
+	-- "bridge" or "tunnel"). Neighbouring sections of one kind are one bridge or one tunnel.
 	local function sections()
 		local out = {}
-		local open
-		for i, p in ipairs(S.points) do
-			if p.mark ~= nil then
-				if open == nil then
-					open = { from = i, kind = p.mark }
-				else
-					out[#out + 1] = { from = open.from, to = i, kind = open.kind }
-					open = nil
-				end
+		local n = #S.points
+		local i = 1
+		while i < n do
+			local kind = S.points[i].seg
+			if kind ~= nil then
+				local to = i + 1
+				while to < n and S.points[to].seg == kind do to = to + 1 end
+				out[#out + 1] = { from = i, to = to, kind = kind }
+				i = to
+			else
+				i = i + 1
 			end
-		end
-		if open ~= nil and open.from < #S.points then
-			out[#out + 1] = { from = open.from, to = #S.points, kind = open.kind, open = true }
 		end
 		return out
 	end
@@ -684,22 +681,47 @@ local function make()
 	-- the screen shows them. Set after the boards are defined, further down.
 	local onBoard
 
-	-- The controls that float above the selected waypoint, in one level row on the screen: the bridge
-	-- button, the height handle straight above the waypoint (not on a docked one), the tunnel button,
-	-- and the button that gives up the waypoint's own height.
+	-- The controls that float above the selected waypoint, side by side on the screen: the height
+	-- handle straight above the waypoint (not on a docked one), and right of it the button that gives
+	-- up the waypoint's own height.
 	local function controlsAt()
 		local p = S.selected and S.points[S.selected]
 		if p == nil or p.ex == nil then return nil end
 		local r = markerRadius()
 		local up, step = r * HANDLE_LIFT, r * 2.3
 		local docked = isEnd(S.selected) and p.snap ~= nil
+		if docked then return nil end
 		return {
-			handle = not docked and onBoard(p.ex, p.ey, p.ez, 0, up) or nil,
-			bridge = onBoard(p.ex, p.ey, p.ez, -step, up),
-			tunnel = onBoard(p.ex, p.ey, p.ez, step, up),
+			handle = onBoard(p.ex, p.ey, p.ez, 0, up),
 			-- Only a waypoint with a height of its own can give it up.
-			reset = p.z ~= nil and not docked and onBoard(p.ex, p.ey, p.ez, step * 2, up) or nil,
+			reset = p.z ~= nil and onBoard(p.ex, p.ey, p.ez, step, up) or nil,
 		}
+	end
+
+	-- A place `off` metres beside a spot of the path as the screen shows it: across the path's direction
+	-- (dx, dy) on the screen, on the side that is lower on the screen. So it keeps its distance from
+	-- the line at every camera angle, and the signs above the line stay free.
+	local besidePath
+
+	-- The button of each section, beside the path at the section's middle: "span1" for the section
+	-- after the first waypoint, and so on. It shows and changes what the section is. It stands off the
+	-- line, so a click on the line there still puts a waypoint in.
+	local SPAN = "span"
+	local function spanOf(control)
+		if type(control) ~= "string" or string.sub(control, 1, #SPAN) ~= SPAN then return nil end
+		return tonumber(string.sub(control, #SPAN + 1))
+	end
+	local function spanControlsAt()
+		local plan = currentPlan()
+		if plan == nil then return nil end
+		local out = {}
+		local off = markerRadius() * 1.9
+		for _, sl in ipairs(plan.slopes or {}) do
+			if sl.span ~= nil and S.points[sl.span + 1] ~= nil then
+				out[SPAN .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, off)
+			end
+		end
+		return out
 	end
 
 	-- The two buttons below the last waypoint, side by side on the screen: build the path (left), drop
@@ -715,14 +737,24 @@ local function make()
 		}
 	end
 
-	-- Which of the controls the line of sight is on: "handle", "bridge", "tunnel", "reset", "build" or
-	-- "cancel", the nearest within reach.
-	local function controlUnder(controls, ray, reach)
+	-- Which of the controls the line of sight is on: "handle", "reset", "build", "cancel" or the button
+	-- of a section ("span1", ...), the nearest within reach.
+	-- With `size` (metres) a control is taken only within that distance of its middle as the eye sees
+	-- it, however far away it is.
+	local function controlUnder(controls, ray, reach, size)
+		local names = {}
+		for name in pairs(controls) do names[#names + 1] = name end
+		table.sort(names)
 		local best, bestA
-		for _, name in ipairs({ "handle", "bridge", "tunnel", "reset", "build", "cancel" }) do
+		for _, name in ipairs(names) do
 			local place = controls[name]
-			local angle = place ~= nil and rayAngle(ray, place.x, place.y, place.z) or nil
-			if angle ~= nil and angle <= reach and (bestA == nil or angle < bestA) then best, bestA = name, angle end
+			local angle = rayAngle(ray, place.x, place.y, place.z)
+			local limit = reach
+			if size ~= nil then
+				local dx, dy, dz = place.x - ray.ox, place.y - ray.oy, place.z - ray.oz
+				limit = math.min(reach, size / math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz)))
+			end
+			if angle ~= nil and angle <= limit and (bestA == nil or angle < bestA) then best, bestA = name, angle end
 		end
 		return best, bestA
 	end
@@ -757,6 +789,7 @@ local function make()
 	local function removePoint(index)
 		if S.busy or #S.points == 0 then return false end
 		table.remove(S.points, index or #S.points)
+		if #S.points > 0 then S.points[#S.points].seg = nil end
 		S.selected = #S.points > 0 and math.min(index or #S.points, #S.points) or nil
 		S.dragging, S.drag = false, nil
 		S.status = nil
@@ -798,14 +831,23 @@ local function make()
 		bump()
 	end
 
-	-- Marks the selected waypoint as the start or end of a bridge or tunnel. The same mark again takes it off.
-	local function toggleMark(kind)
-		local p = S.selected and S.points[S.selected]
-		if p == nil or S.busy then return end
-		if p.mark == kind then p.mark = nil else p.mark = kind end
-		-- The level of a bridge or tunnel is found anew for a waypoint without a height of its own.
-		p.rest = nil
+	-- What comes after a kind when the button of a section is clicked: ground, bridge, tunnel, ground.
+	local NEXT_KIND = { ground = "bridge", bridge = "tunnel", tunnel = "ground" }
+
+	-- Makes the section after waypoint `index` the ground (nil), a "bridge" or a "tunnel".
+	local function setSpan(index, kind)
+		local p = S.points[index]
+		if p == nil or S.points[index + 1] == nil or S.busy then return end
+		if kind == "ground" then kind = nil end
+		if p.seg == kind then return end
+		p.seg = kind
+		S.status = nil
 		bump()
+	end
+
+	local function cycleSpan(index)
+		local p = S.points[index]
+		if p ~= nil then setSpan(index, NEXT_KIND[p.seg or "ground"]) end
 	end
 
 	-- ---------------------------------------------------------------- proposal
@@ -1116,6 +1158,7 @@ local function make()
 		hint = { 0.10, 0.90, 0.90, 0.55 },
 		bridge = { 1.00, 0.55, 0.10, 1.00 },
 		tunnel = { 0.70, 0.45, 1.00, 1.00 },
+		ground = { 0.72, 0.86, 0.66, 1.00 },
 		label = { 1.00, 1.00, 1.00, 1.00 },
 		ink = { 0.07, 0.09, 0.13, 1.00 },
 		reset = { 1.00, 1.00, 1.00, 1.00 },
@@ -1220,6 +1263,19 @@ local function make()
 			x = x, y = y, z = z, rx = fy, ry = -fx, ux = fx * sin, uy = fy * sin, uz = cos,
 			gain = 1 / math.max(sin, 0.35),
 		}
+	end
+
+	besidePath = function(x, y, z, dx, dy, off)
+		S.cam = cameraBasis()
+		local b = board(x, y, z)
+		local along, rise = dx * b.rx + dy * b.ry, dx * b.ux + dy * b.uy
+		local l = math.sqrt(along * along + rise * rise)
+		local right, up = 0, -1
+		if l > 1e-6 then
+			right, up = -rise / l, along / l
+			if up > 0 then right, up = -right, -up end
+		end
+		return { x = x + b.rx * right * off + b.ux * up * off, y = y + b.ry * right * off + b.uy * up * off, z = z + b.uz * up * off }
 	end
 
 	onBoard = function(x, y, z, right, up)
@@ -1339,10 +1395,10 @@ local function make()
 
 	-- A button: a square plate with its picture. Switched on, the plate has the button's colour and the
 	-- picture is white; otherwise the plate is dark, with picture and frame in the button's colour.
-	local function buttonEdges(bag, kind, at, on, radius, tint, taken)
+	local function buttonEdges(bag, kind, at, on, radius, tint, taken, name)
 		local b = board(at.x, at.y, at.z)
 		local half = radius * 0.95
-		if S.over == kind then
+		if S.over == (name or kind) then
 			-- Under the cursor: a white rim around it.
 			local rim = half + radius * 0.16
 			boardPlate(bag, b, -rim, -rim, rim, rim, color("label"))
@@ -1441,9 +1497,6 @@ local function make()
 				if i == S.selected then name = "selected" elseif docked then name = "docked" end
 				local size = i == S.selected and radius * 1.3 or radius
 				bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size, color(name), base)
-				if p.mark ~= nil then
-					bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size * 1.35, color(p.mark), base)
-				end
 				if not docked then
 					heights[#heights + 1] = {
 						text = heightText(aboveGround(p)), x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
@@ -1455,15 +1508,14 @@ local function make()
 		-- The signs first, so the buttons lie over them where they still meet. Signs keep clear of the buttons.
 		local taken = {}
 		local buttons = {}
+		-- Each section has its button beside the path: the picture says what the section is.
+		for name, place in pairs(spanControlsAt() or {}) do
+			local kind = S.points[spanOf(name)].seg or "ground"
+			buttonEdges(buttons, kind, place, kind ~= "ground", radius * 0.9, nil, taken, name)
+		end
 		local controls = controlsAt()
 		if controls ~= nil then
-			local handle = controls.handle
-			if handle ~= nil then
-				buttonEdges(buttons, "handle", handle, true, radius, "white", taken)
-			end
-			local mark = S.points[S.selected].mark
-			buttonEdges(buttons, "bridge", controls.bridge, mark == "bridge", radius, nil, taken)
-			buttonEdges(buttons, "tunnel", controls.tunnel, mark == "tunnel", radius, nil, taken)
+			buttonEdges(buttons, "handle", controls.handle, true, radius, "white", taken)
 			if controls.reset ~= nil then buttonEdges(buttons, "reset", controls.reset, false, radius, nil, taken) end
 		end
 		local pathControls = pathControlsAt()
@@ -1486,37 +1538,27 @@ local function make()
 		local controls = controlsAt() or {}
 		for name, place in pairs(pathControlsAt() or {}) do controls[name] = place end
 		local control, controlAngle
-		if ray ~= nil then control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6) end
+		if ray ~= nil then
+			control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6)
+			-- The buttons of the sections are smaller and stand close to the line: they are taken only
+			-- where they show, so a click on the line beside them still puts a waypoint in.
+			local span, spanAngle = controlUnder(spanControlsAt() or {}, ray, PICK_ANGLE * 0.6, markerRadius())
+			if span ~= nil and (controlAngle == nil or spanAngle < controlAngle) then control, controlAngle = span, spanAngle end
+		end
 		local index, pointAngle = pickPoint(pos)
 		if control ~= nil and pointAngle ~= nil and pointAngle < controlAngle then control = nil end
 		return control, index
 	end
 
-	-- What the button under the cursor does, in words: the pictures alone do not say that a bridge or
-	-- tunnel is marked at two waypoints, its start and its end.
+	-- What the button under the cursor does, in words.
 	local function controlText(control)
-		local p = S.selected and S.points[S.selected]
-		if control == "bridge" or control == "tunnel" then
+		local span = spanOf(control)
+		if span ~= nil then
+			local p = S.points[span]
 			if p == nil then return nil end
-			local tunnel = control == "tunnel"
-			if p.mark == control then
-				return tr(tunnel and "This waypoint starts or ends a tunnel. Click: take that back."
-					or "This waypoint starts or ends a bridge. Click: take that back.")
-			end
-			-- Marks pair up along the path: an unpaired one before this waypoint is waiting for its end.
-			local opener
-			for i = 1, S.selected - 1 do
-				if S.points[i].mark ~= nil then
-					if opener == nil then opener = i else opener = nil end
-				end
-			end
-			if opener ~= nil and p.mark == nil then
-				return string.format(tr(S.points[opener].mark == "tunnel" and "Click: the tunnel from waypoint %d ends here."
-					or "Click: the bridge from waypoint %d ends here."), opener)
-			end
-			return tr(tunnel and "Tunnel: click to start it at this waypoint." or "Bridge: click to start it at this waypoint.") .. "\n"
-				.. tr(tunnel and "Then select the waypoint where it ends and click the tunnel button there."
-					or "Then select the waypoint where it ends and click the bridge button there.")
+			if p.seg == "bridge" then return tr("This section is a bridge. Click: make it a tunnel.") end
+			if p.seg == "tunnel" then return tr("This section is a tunnel. Click: back to the ground.") end
+			return tr("This section runs on the ground. Click: make it a bridge.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -1556,13 +1598,6 @@ local function make()
 				lines[#lines + 1] = string.format(tr("Curve too tight: %.0f m, this track needs %.0f m"), plan.minRadius, least)
 			end
 		end
-		-- A bridge or tunnel with a start and no end yet: say what is missing.
-		for _, sec in ipairs(plan ~= nil and plan.sections or {}) do
-			if sec.open then
-				lines[#lines + 1] = tr(sec.kind == "tunnel" and "Tunnel open: mark the waypoint where it ends."
-					or "Bridge open: mark the waypoint where it ends.")
-			end
-		end
 		if S.info ~= nil and #S.info.messages > 0 then
 			bad = true
 			lines[#lines + 1] = tr("Cannot be built: ") .. table.concat(S.info.messages, "; ")
@@ -1580,7 +1615,7 @@ local function make()
 		if #S.points == 0 then
 			lines[#lines + 1] = tr("Click: set a waypoint. Drag: move it. Right click: remove it.")
 			lines[#lines + 1] = tr("Rings on the tracks: start or end there to join them.")
-			lines[#lines + 1] = tr("Above the selected waypoint: drag the small ring for the height. Left of it: bridge. Right of it: tunnel, then back to the ground.")
+			lines[#lines + 1] = tr("Above the selected waypoint: drag the arrow for the height. The button in the middle of a section makes it a bridge or a tunnel.")
 			lines[#lines + 1] = tr("At the last waypoint: the tick builds the path, the cross drops it.")
 		elseif plan == nil then
 			lines[#lines + 1] = tr("Set the next waypoint.")
@@ -1614,16 +1649,8 @@ local function make()
 			else
 				lines[#lines + 1] = string.format(tr("Waypoint %d: %s m to the ground"), S.selected, heightText(aboveGround(p)))
 			end
-			if p.mark == "bridge" then lines[#lines + 1] = tr("This waypoint starts or ends a bridge.") end
-			if p.mark == "tunnel" then lines[#lines + 1] = tr("This waypoint starts or ends a tunnel.") end
 		end
 		if plan ~= nil then
-			for _, sec in ipairs(plan.sections or {}) do
-				if sec.open then
-					lines[#lines + 1] = tr(sec.kind == "tunnel" and "Tunnel open: mark the waypoint where it ends."
-						or "Bridge open: mark the waypoint where it ends.")
-				end
-			end
 			if #(plan.crossings or {}) > 0 then
 				local short = 0
 				for _, c in ipairs(plan.crossings) do short = math.max(short, c.short) end
@@ -1670,8 +1697,8 @@ local function make()
 			clearPath()
 			return
 		end
-		if control == "bridge" or control == "tunnel" then
-			toggleMark(control)
+		if spanOf(control) ~= nil then
+			cycleSpan(spanOf(control))
 			return
 		end
 		if control == "reset" then
@@ -1704,7 +1731,7 @@ local function make()
 			if on ~= nil and on.after < #S.points then
 				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
 				local a, b = S.points[on.after], S.points[on.after + 1]
-				point = { x = on.x, y = on.y }
+				point = { x = on.x, y = on.y, seg = a.seg }
 				if on.z ~= nil and (a.z ~= nil or b.z ~= nil) then setHeight(point, on.z, GROUND_CATCH) end
 				table.insert(S.points, on.after + 1, point)
 				index = on.after + 1
@@ -1850,9 +1877,6 @@ local function make()
 
 		react.onEvent(EV_GROUND, function(name, payload)
 			if firstOf(name, payload) then toGround() end
-		end)
-		react.onEvent(EV_MARK, function(name, payload)
-			if firstOf(name, payload) and type(payload) == "table" then toggleMark(payload.kind) end
 		end)
 
 		react.onStep(function()
@@ -2102,18 +2126,12 @@ local function make()
 			params[#params + 1] = structure(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge", tr("Use this bridge type when needed."))
 			params[#params + 1] = structure(KEY_TUNNEL, api.res.tunnelTypeRep, "Tunnel", tr("Use this tunnel type when needed."))
 		end
-		params[#params + 1] = button("tpp_raise", tr("Raise +1 m"), tr("Raise the selected waypoint (white ring) by one metre. Or drag the small ring above it."),
+		params[#params + 1] = button("tpp_raise", tr("Raise +1 m"), tr("Raise the selected waypoint (white ring) by one metre. Or drag the arrow above it."),
 			GROUP_HEIGHT, EV_HEIGHT, { steps = 1 })
-		params[#params + 1] = button("tpp_lower", tr("Lower -1 m"), tr("Lower the selected waypoint (white ring) by one metre. Or drag the small ring above it."),
+		params[#params + 1] = button("tpp_lower", tr("Lower -1 m"), tr("Lower the selected waypoint (white ring) by one metre. Or drag the arrow above it."),
 			GROUP_HEIGHT, EV_HEIGHT, { steps = -1 })
-		params[#params + 1] = button("tpp_ground", tr("To ground"), tr("Give up the height of the selected waypoint: it is on the ground again, or on the level of its bridge or tunnel. The arrow button above the waypoint does the same."),
+		params[#params + 1] = button("tpp_ground", tr("To ground"), tr("Give up the height of the selected waypoint: it is on the ground again, or on the level of its bridge or tunnel. The button right of the height arrow does the same."),
 			GROUP_HEIGHT, EV_GROUND)
-		params[#params + 1] = button("tpp_mark_bridge", tr("Bridge from/to here"),
-			tr("Mark the selected waypoint as the start or the end of a bridge. Between two marked waypoints the track is a level bridge, 12 m above the tracks and streets it crosses, and both waypoints sit at that height. A height you set at one of them goes for the bridge instead. The ramps are outside. Press again to take the mark off. The button left above the waypoint does the same."),
-			GROUP_MARK, EV_MARK, { kind = "bridge" })
-		params[#params + 1] = button("tpp_mark_tunnel", tr("Tunnel from/to here"),
-			tr("Mark the selected waypoint as the start or the end of a tunnel. Between two marked waypoints the track is a level tunnel, 12 m below the tracks and streets it crosses, and both waypoints sit at that depth. A height you set at one of them goes for the tunnel instead. The ramps are outside. Press again to take the mark off. The button right above the waypoint does the same."),
-			GROUP_MARK, EV_MARK, { kind = "tunnel" })
 		params[#params + 1] = button("tpp_build", tr("Build"), tr("Build the whole track in one step. If the game refuses it, nothing is built and the path stays."),
 			GROUP_ACTIONS, EV_BUILD)
 		params[#params + 1] = button("tpp_undo", tr("Undo point"), tr("Remove the last waypoint."),
@@ -2143,6 +2161,11 @@ local function make()
 
 	return {
 		getDefinition = getDefinition,
+		-- Not for the game: where the buttons of the sections are, for the tests.
+		spanControls = function()
+			local ok, controls = pcall(spanControlsAt)
+			return ok and controls or {}
+		end,
 		-- Not for the game: the state of the path in words, for the tests.
 		detailText = function()
 			local ok, text = pcall(detailText)

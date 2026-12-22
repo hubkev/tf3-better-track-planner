@@ -9,14 +9,14 @@ nothing is built and nothing costs money until you confirm the finished path.
 ## Features
 
 - **Long lines in one go.** Set waypoints across the map, drag them, add or remove them.
-- **Bridges and fly-overs.** Mark where a bridge starts and ends. It sits level, 12 m above the
-  tracks and streets it crosses, and the ramps on both sides are worked out for you.
-- **Tunnels and underpasses.** Mark start and end, and the tunnel goes 12 m below what it crosses.
+- **Bridges and fly-overs.** Click the button of a section to make it a bridge. It sits level, 12 m
+  above the tracks and streets it crosses, and the ramps on both sides are worked out for you.
+- **Tunnels and underpasses.** Click again for a tunnel: it goes 12 m below what it crosses.
   Where there is less than 9 m of ground above the track, it runs in a cutting.
 - **Slope and speed before you build.** The path is coloured by slope, with signs for the slope of
   each stretch and the speed its curves allow.
-- **Everything at the waypoint.** Height handle, bridge, tunnel and reset sit above the selected
-  waypoint; build and cancel sit at the end of the path.
+- **Everything on the path.** Height handle and reset sit above the selected waypoint, the
+  ground / bridge / tunnel button beside each section, build and cancel at the end of the path.
 - **Joins existing tracks**, also in the middle of a segment.
 - **Real preview** of tracks, bridges and tunnels, with cost and what is in the way.
 - **Underground view** from the toolbar, as in the game's own track tool.
@@ -36,7 +36,10 @@ From the Mod Hub in the game, or by hand:
 
 - Click on the ground: set a waypoint. Click on the path: insert one. Drag: move it.
 - Right click on a waypoint: remove it.
-- Above the selected waypoint: bridge | height handle (drag) | tunnel | back to the ground.
+- Above the selected waypoint: height handle (drag) | back to the ground.
+- Beside the middle of each section: its button. Click it to switch the section between
+  ground, bridge and tunnel. Neighbouring sections of one kind are one bridge or tunnel.
+- Hold the cursor on a button to read what it does.
 - Rings on existing tracks: start or end there to join them.
 - Path colour: green / yellow / red by slope.
 - Tick at the last waypoint: build everything. Cross: drop the path.

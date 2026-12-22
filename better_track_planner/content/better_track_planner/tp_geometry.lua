@@ -521,7 +521,7 @@ function M.plan(points, opts, heightAt)
 		end
 	end
 	for _, piece in ipairs(plan.pieces) do piece.kind = plan.edges[piece.edge].kind end
-	-- The steepest slope between each two waypoints: { slope, length, x, y, z (the middle), nx, ny }.
+	-- The steepest slope between each two waypoints: { slope, length, x, y, z (the middle), nx, ny, span }.
 	local from = 1
 	while from <= #plan.edges do
 		local to, steepest, length = from, plan.edges[from].maxSlope, plan.edges[from].length
@@ -535,6 +535,7 @@ function M.plan(points, opts, heightAt)
 		local dx, dy = norm2(a.dx + b.dx, a.dy + b.dy)
 		plan.slopes[#plan.slopes + 1] = {
 			slope = steepest, length = length, x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = (a.z + b.z) / 2, nx = -dy, ny = dx,
+			span = plan.edges[from].span,
 		}
 		from = to + 1
 	end

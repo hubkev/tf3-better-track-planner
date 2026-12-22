@@ -95,6 +95,15 @@ M.icons.tunnel = {
 		{ { -0.38, -0.68 }, { -0.12, 0.12 } }, { { 0.38, -0.68 }, { 0.12, 0.12 } }),
 	thick = 0.17,
 }
+-- A section on the ground: a track seen from the side, a rail on its sleepers.
+M.icons.ground = {
+	plates = {
+		{ -1, -0.02, 1, 0.2 },
+		{ -0.86, -0.42, -0.6, -0.02 }, { -0.38, -0.42, -0.12, -0.02 }, { 0.12, -0.42, 0.38, -0.02 }, { 0.6, -0.42, 0.86, -0.02 },
+	},
+	strokes = {},
+	thick = 0.17,
+}
 -- Back to the ground: an arrow down onto a line.
 M.icons.reset = {
 	plates = { { -0.85, -0.85, 0.85, -0.68 }, { -0.09, -0.35, 0.09, 0.85 } },

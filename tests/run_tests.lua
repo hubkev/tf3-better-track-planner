@@ -617,44 +617,52 @@ world.nodes[81] = { position = { x = 300, y = 2100, z = 101 } }
 world.edges[62] = { roadType = 1, type = 0, node0 = 80, node1 = 81, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
 click(0, 2000); click(600, 2000); click(900, 2000)
 click(0, 2000)
--- the bridge button floats left above the selected waypoint: 15 m up, 14.4 m to the left
-world.cursor = aim(-14.4, 2000, 115)
--- under the cursor the button explains itself, and lights up
+-- Each section has a button beside its middle. Under the cursor it explains itself, and lights up.
+local function spanAt(i)
+	local c = exports.spanControls()["span" .. i]
+	return aim(c.x, c.y, c.z)
+end
 local function hint()
 	frame()
 	local tooltip = parts(frame()).ActionTooltip
 	return tooltip and tooltip.param.message.message or ""
 end
 local function drawn() return #parts(frame()).EdgeRenderable.edges end
-check(string.find(hint(), "Bridge: click to start it at this waypoint.", 1, true) ~= nil and string.find(hint(), "bridge button there", 1, true) ~= nil,
-	"hover: the bridge button says what it does (" .. hint() .. ")")
+local function pressSpan(i)
+	frame()
+	world.cursor = spanAt(i)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	frame()
+	world.cursor = spanAt(i)
+end
+world.cursor = spanAt(1)
+check(hint() == "This section runs on the ground. Click: make it a bridge.", "hover: the button of a section says what it is and does (" .. hint() .. ")")
 local lit = drawn()
 world.cursor = { x = 300, y = 2300, z = 100 }
-check(string.find(hint(), "3 waypoints", 1, true) == nil and string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
+check(string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
 check(drawn() == lit - 1, "hover: the button under the cursor has a rim (" .. lit .. " / " .. drawn() .. ")")
-world.cursor = aim(14.4, 2000, 115)
-check(string.find(hint(), "Tunnel: click to start it", 1, true) ~= nil, "hover: the tunnel button says what it does")
 world.cursor = aim(0, 2000, 115)
 check(string.find(hint(), "Drag up or down", 1, true) ~= nil, "hover: the height handle says what it does")
-world.cursor = aim(-14.4, 2000, 115)
-mouse(T.Pressed, 0); mouse(T.Released, 0)
-check(string.find(hint(), "starts or ends a bridge. Click: take that back.", 1, true) ~= nil, "hover: a set mark says how to take it back (" .. hint() .. ")")
-world.cursor = { x = 300, y = 2300, z = 100 }
-check(string.find(hint(), "Bridge open: mark the waypoint where it ends.", 1, true) ~= nil, "hover: an open bridge is named at the cursor (" .. hint() .. ")")
-click(600, 2000)
-world.cursor = aim(600 + 14.4, 2000, 115)
-check(string.find(hint(), "Click: the bridge from waypoint 1 ends here.", 1, true) ~= nil, "hover: at a later waypoint either button ends the open bridge (" .. hint() .. ")")
-click(0, 2000)
-world.cursor = aim(-14.4, 2000, 115)
-check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Bridge open", 1, true) ~= nil and string.find(tip(), "starts or ends a bridge", 1, true) ~= nil, "mark: the button at the waypoint marks it, an open bridge runs to the end of the path (" .. tip() .. ")")
-world.cursor = aim(14.4, 2000, 115)
-mouse(T.Pressed, 0); mouse(T.Released, 0)
-check(string.find(tip(), "starts or ends a tunnel", 1, true) ~= nil, "mark: the right button makes it a tunnel")
-byKey.tpp_mark_bridge.onChangeFn(1)
-click(600, 2000)
-byKey.tpp_mark_bridge.onChangeFn(1)
+-- a click on the line beside the button still puts a waypoint in
+click(300, 2000)
+check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "section button: the line beside it still takes a waypoint (" .. tip() .. ")")
+mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 11, 10); mouse(T.Released, 2, 11, 10)
+check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "section button: and the waypoint is gone again")
+-- one click: the section is a bridge over the track it crosses, both its ends on the bridge's level
+pressSpan(1)
 local text3 = tip()
-check(string.find(text3, "Bridge open", 1, true) == nil and string.find(text3, "Crossings: 1", 1, true) ~= nil, "mark: the second mark ends the bridge (" .. text3 .. ")")
+check(string.find(text3, "3 waypoints", 1, true) ~= nil and string.find(text3, "Crossings: 1", 1, true) ~= nil and string.find(text3, "Bridge", 1, true) ~= nil,
+	"section: one click makes it a bridge (" .. text3 .. ")")
+check(hint() == "This section is a bridge. Click: make it a tunnel.", "hover: the bridge says what the next click does (" .. hint() .. ")")
+pressSpan(1)
+check(hint() == "This section is a tunnel. Click: back to the ground.", "section: the second click makes it a tunnel (" .. hint() .. ")")
+check(string.find(tip(), "Tunnel", 1, true) ~= nil and string.find(tip(), "Bridge 0 m", 1, true) ~= nil, "section: the tunnel replaces the bridge (" .. tip() .. ")")
+pressSpan(1)
+check(hint() == "This section runs on the ground. Click: make it a bridge.", "section: the third click puts it back on the ground")
+check(string.find(tip(), "Crossings", 1, true) == nil, "section: on the ground nothing is crossed over or under (" .. tip() .. ")")
+pressSpan(1)
+click(600, 2000)
+text3 = tip()
 check(string.find(text3, "Speed 90 to 100 km/h", 1, true) ~= nil, "speed: the stone bridge allows 90, the track 100 (" .. text3 .. ")")
 -- a height set at one end of the bridge goes for the whole bridge
 world.cursor = aim(600, 2000, 113 + 15)
@@ -669,8 +677,8 @@ check(string.find(tip(), "Waypoint 1: +20 m", 1, true) ~= nil, "bridge height: t
 click(600, 2000)
 for _ = 1, 15 do byKey.tpp_lower.onChangeFn(1) end
 check(string.find(tip(), "Waypoint 2: +5 m", 1, true) ~= nil and string.find(tip(), "8.0 m are missing", 1, true) ~= nil, "bridge height: set too low, 8 m are missing (" .. tip() .. ")")
--- the reset button floats right of the tunnel button: back to the level found from the crossing
-world.cursor = aim(600 + 28.8, 2000, 105 + 15)
+-- the reset button floats right of the height handle: back to the level found from the crossing
+world.cursor = aim(600 + 14.4, 2000, 105 + 15)
 mouse(T.Pressed, 0); mouse(T.Released, 0)
 check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 2: +13 m", 1, true) ~= nil, "reset at the waypoint: its own height is given up (" .. tip() .. ")")
 byKey.tpp_build.onChangeFn(1)
@@ -680,7 +688,7 @@ for _, nd in ipairs(sp4.nodesToAdd) do
 	if math.abs(nd.comp.position.x - 300) < 25 then over = nd.comp.position.z end
 end
 for _, e in ipairs(sp4.edgesToAdd) do if e.comp.type == 1 then bridgeEdges = bridgeEdges + 1 end end
-check(over ~= nil and near(over, 113, 1e-6), "mark: the bridge is 12 m above the crossed track (" .. tostring(over) .. ")")
+check(over ~= nil and near(over, 113, 1e-6), "section: the bridge is 12 m above the crossed track (" .. tostring(over) .. ")")
 local startZ, endZ, lastZ
 for _, nd in ipairs(sp4.nodesToAdd) do
 	local q = nd.comp.position
@@ -688,12 +696,26 @@ for _, nd in ipairs(sp4.nodesToAdd) do
 	if near(q.x, 600, 1e-6) then endZ = q.z end
 	if near(q.x, 900, 1e-6) then lastZ = q.z end
 end
-check(startZ ~= nil and near(startZ, 113, 1e-6) and near(endZ, 113, 1e-6) and near(lastZ, 100, 1e-6), "mark: both marked waypoints are on the bridge's level, the ramp comes after")
-check(string.find(text3, "Waypoint 2: +13 m", 1, true) ~= nil, "mark: the label of a marked waypoint shows the level (" .. text3 .. ")")
-check(bridgeEdges >= 15 and sp4.edgesToAdd[15].comp.type == 1 and sp4.edgesToAdd[#sp4.edgesToAdd].comp.type == 0, "mark: bridge between the marks and down the ramp while it is high, ground at its foot (" .. bridgeEdges .. " of " .. #sp4.edgesToAdd .. ")")
+check(startZ ~= nil and near(startZ, 113, 1e-6) and near(endZ, 113, 1e-6) and near(lastZ, 100, 1e-6), "section: both ends of the section are on the bridge's level, the ramp comes after")
+check(string.find(text3, "Waypoint 2: +13 m", 1, true) ~= nil, "section: the label of a waypoint at the bridge shows the level (" .. text3 .. ")")
+check(bridgeEdges >= 15 and sp4.edgesToAdd[15].comp.type == 1 and sp4.edgesToAdd[#sp4.edgesToAdd].comp.type == 0, "section: bridge in the section and down the ramp while it is high, ground at its foot (" .. bridgeEdges .. " of " .. #sp4.edgesToAdd .. ")")
 world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
-byKey.tpp_mark_bridge.onChangeFn(1)
-check(string.find(tip(), "Bridge open", 1, true) ~= nil, "mark: pressed again, the mark is gone and the other one is open")
+-- a waypoint put into a bridge leaves both halves a bridge; two sections of one kind are one bridge
+local function bridgeLength() return tonumber(string.match(tip(), "Bridge (%d+) m")) end
+local whole = bridgeLength()
+world.cursor = aim(150, 2000, 113)
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "4 waypoints", 1, true) ~= nil and math.abs(bridgeLength() - whole) < 10 and string.find(tip(), "Crossings: 1", 1, true) ~= nil,
+	"section: a waypoint put into the bridge keeps it one bridge (" .. tostring(whole) .. " / " .. tip() .. ")")
+local inTwo = bridgeLength()
+pressSpan(2)
+check(bridgeLength() < inTwo - 100 and string.find(tip(), "Tunnel 0 m", 1, true) == nil, "section: the second half alone becomes a tunnel (" .. tip() .. ")")
+pressSpan(2); pressSpan(2)
+check(bridgeLength() == inTwo, "section: switched once around, it is the same bridge again (" .. tip() .. ")")
+-- the last waypoint has no section after it: taken away, the bridge ends with the path
+byKey.tpp_undo.onChangeFn(1); byKey.tpp_undo.onChangeFn(1)
+click(900, 2000)
+check(string.find(tip(), "3 waypoints", 1, true) ~= nil and exports.spanControls().span3 == nil, "section: no button after the last waypoint")
 
 -- a flat camera: a waypoint far along the view is still taken where it shows, and no new one is made
 byKey.tpp_clear.onChangeFn(1)
@@ -761,9 +783,10 @@ if rawget(_G, "SCENE") then
 	click(0, 9000); click(150, 9030); click(330, 9000); click(480, 9040)
 	click(150, 9030)
 	for _ = 1, 9 do byKey.tpp_raise.onChangeFn(1) end
-	byKey.tpp_mark_bridge.onChangeFn(1)
-	click(330, 9000)
-	byKey.tpp_mark_bridge.onChangeFn(1)
+	frame()
+	local c = exports.spanControls().span2
+	world.cursor = aim(c.x, c.y, c.z)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
 	click(150, 9030)
 	world.cursor = nil
 	frame()
