@@ -969,7 +969,7 @@ do
 	check(exports.menuControls()["pick:parallel"] ~= nil, "follow: offered where both ends are beside one run of track")
 	local onParallel = exports.menuControls()["pick:parallel"]
 	world.cursor = aim(onParallel.x, onParallel.y, onParallel.z)
-	check(hint3() == "Parallel: follows the existing track beside it.", "follow: the choice explains itself (" .. hint3() .. ")")
+	check(hint3() == "Parallel: follows the track or street beside it.", "follow: the choice explains itself (" .. hint3() .. ")")
 	check(choose(2, "parallel") and select(2, exports.section(2)) == "parallel", "follow: one click lets the section follow the track")
 	lo, hi = spread()
 	check(lo > 4.9 and hi < 5.1, "follow: every built node is 5 m beside the track, round the curve (" .. lo .. " to " .. hi .. ")")
@@ -997,6 +997,34 @@ do
 	click(100, 7004)
 	check(string.find(tip(), "beside", 1, true) == nil, "beside: not from far away (" .. tip() .. ")")
 	camera.getHeightAboveTerrain = height
+	-- Beside a street: its lanes make it 6 m wide, so a track beside it lies 3 + 2.5 + 0.5 = 6 m from
+	-- its middle. Two waypoints there, and the section between them follows the street.
+	byKey.tpp_clear.onChangeFn(1)
+	world.nodes[110] = { position = { x = 0, y = 7300, z = 103 } }
+	world.nodes[111] = { position = { x = 200, y = 7300, z = 103 } }
+	world.nodes[112] = { position = { x = 400, y = 7300, z = 103 } }
+	local lanes = { { width = 3, offset = -1.5 }, { width = 3, offset = 1.5 } }
+	world.edges[85] = { roadType = 0, type = 0, town = true, node0 = 110, node1 = 111, objects = {}, laneConfigs = lanes, tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 200, y = 0, z = 0 } }
+	world.edges[86] = { roadType = 0, type = 0, town = true, node0 = 111, node1 = 112, objects = {}, laneConfigs = lanes, tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 200, y = 0, z = 0 } }
+	world.joints = true
+	click(50, 7305); click(350, 7307.5)
+	check(string.find(tip(), "Waypoint 2: beside the existing street", 1, true) ~= nil, "beside a street: a waypoint holds on beside it (" .. tip() .. ")")
+	check(select(2, exports.section(1)) == "parallel", "beside a street: the section between two such waypoints follows the street")
+	byKey.tpp_build.onChangeFn(1)
+	local sp12 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local worst2, level = 0, true
+	for _, nd in ipairs(sp12.nodesToAdd) do
+		worst2 = math.max(worst2, math.abs(nd.comp.position.y - 7306))
+		if not near(nd.comp.position.z, 103, 1e-6) then level = false end
+	end
+	check(worst2 < 1e-6 and level and sp12.edgesToRemove == nil, "beside a street: the track is built 6 m from its middle, at its height, and the street stays (" .. worst2 .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- on the street itself, or far from it, nothing holds on
+	byKey.tpp_clear.onChangeFn(1)
+	click(50, 7301); click(150, 7312)
+	check(string.find(tip(), "beside", 1, true) == nil, "beside a street: not on it and not far from it (" .. tip() .. ")")
+	world.joints = nil
+	world.edges[85], world.edges[86], world.nodes[110], world.nodes[111], world.nodes[112] = nil, nil, nil, nil, nil
 	byKey.tpp_clear.onChangeFn(1)
 	world.edges[80], world.edges[81], world.nodes[100], world.nodes[101], world.nodes[102] = nil, nil, nil, nil, nil
 	world.eye = farEye
@@ -1333,11 +1361,57 @@ do
 	frame()
 	on, at = exports.leading()
 	check(not on and at == nil, "lead: gone after the build")
-	-- a click in the open takes drawing up again; a right click in the open stops it and removes nothing
+	-- While nothing is drawn a click in the open sets nothing. The button at the last waypoint takes
+	-- drawing up again; a right click in the open stops it and removes nothing.
+	click(800, 8100)
+	check(string.find(tip(), "2 waypoints", 1, true) ~= nil, "not drawing: a click in the open sets no waypoint (" .. tip() .. ")")
+	local go = exports.pathControls()
+	check(go ~= nil and go.continue ~= nil and go.build ~= nil and near(go.continue.z, go.build.z, 1e-6) and near(go.cancel.z, go.build.z, 1e-6),
+		"continue: a button in one level row with build and cancel")
+	world.cursor = aim(go.continue.x, go.continue.y, go.continue.z); frame()
+	check(string.find(hint(), "go on drawing", 1, true) ~= nil, "continue: says what it does (" .. hint() .. ")")
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	check(exports.leading() == true and exports.pathControls().continue == nil and string.find(tip(), "2 waypoints", 1, true) ~= nil,
+		"continue: takes drawing up again, sets nothing itself, and is gone while drawing")
+	-- rings on existing tracks show only while a waypoint is about to be set
+	do
+		local function wait()
+			local t0 = os.clock()
+			while os.clock() - t0 < 0.15 do end
+			frame(); frame()
+		end
+		world.nodes[120] = { position = { x = 700, y = 8050, z = 100 } }
+		world.nodes[121] = { position = { x = 800, y = 8050, z = 100 } }
+		world.edges[90] = { roadType = 1, type = 0, node0 = 120, node1 = 121, objects = {}, tangent0 = { x = 100, y = 0, z = 0 }, tangent1 = { x = 100, y = 0, z = 0 } }
+		world.cursor = { x = 702, y = 8052, z = 100 }
+		wait()
+		local hints, hover = exports.hints()
+		check(#hints > 0 and hover ~= nil, "hints: while drawing, the track node near the cursor shows")
+		mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
+		wait()
+		hints, hover = exports.hints()
+		check(exports.leading() == false and #hints == 0 and hover == nil, "hints: none while nothing is being drawn")
+		local again = exports.pathControls().continue
+		world.cursor = aim(again.x, again.y, again.z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0)
+		world.cursor = { x = 702, y = 8052, z = 100 }
+		wait()
+		hints = exports.hints()
+		check(exports.leading() == true and #hints > 0, "hints: back with the drawing")
+		world.edges[90], world.nodes[120], world.nodes[121] = nil, nil, nil
+		wait()
+	end
+	-- close to the last waypoint the path does not lead to the cursor yet
+	world.cursor = { x = 502, y = 8002, z = 100 }; frame()
+	on, at = exports.leading()
+	check(on and at == nil, "lead: not yet close to the last waypoint, where its buttons are")
+	world.cursor = { x = 800, y = 8100, z = 100 }; frame()
+	on, at = exports.leading()
+	check(on and at == 3, "lead: farther away it is there")
 	click(800, 8100)
 	world.cursor = { x = 1000, y = 8300, z = 100 }; frame()
 	on, at = exports.leading()
-	check(on and at == 4, "lead: a waypoint set at the end takes drawing up again")
+	check(on and at == 4, "lead: goes on from the waypoint just set")
 	mouse(T.PressedOutside, 2, 10, 10)
 	check(mouse(T.Clicked, 2, 10, 10) == true, "lead: the right click that stops drawing is consumed")
 	mouse(T.Released, 2, 10, 10)

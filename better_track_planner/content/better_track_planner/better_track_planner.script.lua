@@ -99,6 +99,8 @@ local function make()
 	local SNAP_MIN = 8          -- smallest reach of docking, metres; it grows with the camera height
 	local SPLIT_MIN = 6         -- a dock on a track keeps this distance to the ends of that track, metres
 	local HINT_MAX = 40         -- most dock hints drawn at once
+	local STREET_GAP = 0.5      -- between the edge of a street and the bed of a track beside it, metres
+	local LEAD_START = 7        -- the path leads to the cursor only this many marker radii away from the last waypoint
 	local SIDE_ZOOM = 2         -- a waypoint snaps beside a track while a marker is at most this many track distances wide
 	local FOLLOW_STEP = 45      -- a section that follows a track is led through a point every so many metres
 	local HEIGHT_STEP = 1       -- metres per press of the height buttons
@@ -538,28 +540,56 @@ local function make()
 	end
 
 	-- The tracks near (x, y): { id, p0, t0, p1, t1 } each.
+	-- Half the width of a street, from its lanes.
+	local function halfWidth(edge)
+		local half = 0
+		pcall(function()
+			local lanes = edge.laneConfigs
+			local sum = 0
+			for k = 1, #lanes do
+				local lane = lanes[k]
+				sum = sum + (lane.width or 0)
+				if type(lane.offset) == "number" then half = math.max(half, math.abs(lane.offset) + (lane.width or 0) / 2) end
+			end
+			if half <= 0 then half = sum / 2 end
+		end)
+		if half <= 0 then half = 4 end
+		return half
+	end
+
+	-- The tracks and the streets on the ground around (x, y), each with the distance at which a track
+	-- beside it lies: one track distance from a track, from a street its half width and half a track
+	-- distance, and STREET_GAP between the two.
 	local function tracksAround(x, y, radius)
 		local out = {}
+		local td = trackDistance()
 		for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
 			local edge = component(id, "BASE_EDGE")
-			if edge ~= nil and isTrack(edge) then
+			if edge ~= nil then
+				local track = isTrack(edge)
 				local p0, t0, p1, t1 = edgeCurve(edge)
-				if p0 ~= nil then out[#out + 1] = { id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1 } end
+				if p0 ~= nil and (track or edge.type == api.type.enum.BaseEdgeType.NORMAL) then
+					out[#out + 1] = {
+						id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1, track = track,
+						d = track and td or halfWidth(edge) + td / 2 + STREET_GAP,
+					}
+				end
 			end
 		end
 		return out
 	end
 
-	-- The place beside an existing track that a waypoint at (x, y) snaps to: one track distance to the
-	-- left or right of the nearest track, whichever side (x, y) is on. Only from half to one and a half
-	-- track distances away from that track, where no other track lies yet, and only when the camera is
-	-- close enough to tell the sides apart (`always` skips that).
-	-- { kind = "side", edge, u, sign (1: left of the edge's own direction), x, y, z, tx, ty, slope, d }.
+	-- The place beside an existing track or street that a waypoint at (x, y) snaps to: to its left or
+	-- right, whichever side (x, y) is on, at the distance a track beside it lies (see tracksAround).
+	-- Only within half a track distance of that place, where no other track or street lies yet, and
+	-- only when the camera is close enough to tell the sides apart (`always` skips that).
+	-- { kind = "side", edge, u, sign (1: left of the edge's own direction), x, y, z, tx, ty, slope, d,
+	-- street (true beside a street) }.
 	local function sideAt(x, y, always)
-		local d = trackDistance()
-		if not always and markerRadius() > d * SIDE_ZOOM then return nil end
+		local td = trackDistance()
+		if not always and markerRadius() > td * SIDE_ZOOM then return nil end
 		local ok, found = pcall(function()
-			local tracks = tracksAround(x, y, d * 1.5 + 40)
+			local tracks = tracksAround(x, y, td * 1.5 + 60)
 			local best
 			for _, t in ipairs(tracks) do
 				local u, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, x, y)
@@ -567,25 +597,30 @@ local function make()
 				local l = math.sqrt(der.x * der.x + der.y * der.y)
 				if l > 1e-6 then
 					local tx, ty = der.x / l, der.y / l
-					-- Beside the track, not beyond its end.
+					-- Beside it, not beyond its end, and about where a track beside it lies. Of two that
+					-- fit, a track before a street, then the nearer.
 					local along = (x - pos.x) * tx + (y - pos.y) * ty
-					if math.abs(along) < 1 and (best == nil or dist < best.dist) then
-						best = { id = t.id, u = u, dist = dist, x = pos.x, y = pos.y, z = pos.z, tx = tx, ty = ty, slope = der.z / l }
+					local off = math.abs(dist - t.d)
+					if math.abs(along) < 1 and off <= td * 0.5
+						and (best == nil or (t.track and not best.track) or (t.track == best.track and off < best.off)) then
+						best = { id = t.id, u = u, off = off, track = t.track, d = t.d, x = pos.x, y = pos.y, z = pos.z, tx = tx, ty = ty, slope = der.z / l }
 					end
 				end
 			end
-			if best == nil or best.dist < d * 0.5 or best.dist > d * 1.5 then return nil end
+			if best == nil then return nil end
 			local sign = ((x - best.x) * -best.ty + (y - best.y) * best.tx) >= 0 and 1 or -1
-			local px, py = best.x - best.ty * sign * d, best.y + best.tx * sign * d
+			local px, py = best.x - best.ty * sign * best.d, best.y + best.tx * sign * best.d
 			for _, t in ipairs(tracks) do
 				if t.id ~= best.id then
+					-- Nothing else may lie where the new track would: no track within its bed, and no
+					-- street closer than this one. (The next piece of the same street or track is as far.)
 					local _, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, px, py)
-					if dist < d * 0.6 then return nil end
+					if dist < (t.track and td * 0.6 or t.d - td * 0.4) then return nil end
 				end
 			end
 			return {
 				kind = "side", edge = best.id, u = best.u, sign = sign, x = px, y = py, z = best.z,
-				tx = best.tx, ty = best.ty, slope = best.slope, d = d,
+				tx = best.tx, ty = best.ty, slope = best.slope, d = best.d, street = not best.track or nil,
 			}
 		end)
 		if ok then return found end
@@ -616,10 +651,11 @@ local function make()
 		while head <= #queue and #queue < 400 and last == nil do
 			local state = queue[head]
 			head = head + 1
-			for _, id in ipairs(trackEdgesAt(state.out)) do
+			for _, id in ipairs(a.street and api.engine.system.streetSystem.getNodeSegments(state.out) or trackEdgesAt(state.out)) do
 				if id ~= state.id and last == nil then
 					local edge = component(id, "BASE_EDGE")
-					if edge ~= nil then
+					-- Along streets only streets, along tracks only tracks.
+					if edge ~= nil and isTrack(edge) == (not a.street) then
 						local out = edge.node0 == state.out and edge.node1 or edge.node0
 						local key = id .. ":" .. tostring(out)
 						if not seen[key] then
@@ -1129,12 +1165,17 @@ local function make()
 		-- At the last waypoint that is set, not at the one that follows the cursor.
 		local count = realCount()
 		local p = S.points[count]
-		if plan == nil or #plan.edges == 0 or count < 2 or p == nil or p.ex == nil then return nil end
+		if p == nil or p.ex == nil then return nil end
 		local r = markerRadius()
-		return {
-			build = onBoard(p.ex, p.ey, p.ez, -r * 1.45, -r * 3.2),
-			cancel = onBoard(p.ex, p.ey, p.ez, r * 1.45, -r * 3.2),
-		}
+		local out = {}
+		if plan ~= nil and #plan.edges > 0 and count >= 2 then
+			out.build = onBoard(p.ex, p.ey, p.ez, -r * 1.45, -r * 3.2)
+			out.cancel = onBoard(p.ex, p.ey, p.ez, r * 1.45, -r * 3.2)
+		end
+		-- While nothing is being drawn: the button that takes drawing up again, in the same row.
+		if LEAD and not S.leading and not S.busy then out.continue = onBoard(p.ex, p.ey, p.ez, r * 4.35, -r * 3.2) end
+		if next(out) == nil then return nil end
+		return out
 	end
 
 	-- Which of the controls the line of sight is on: "handle", "reset", "build", "cancel" or the button
@@ -1720,7 +1761,10 @@ local function make()
 		S.hintAt = now
 		local hints, hover = {}, nil
 		local pos = cursor()
-		if pos ~= nil and not S.busy then
+		-- Only while a waypoint is about to be set or is in the hand: before the first one, while the
+		-- path leads to the cursor, and while a waypoint is moved. Otherwise nothing would dock.
+		local setting = #S.points == 0 or S.leading or (S.dragging and S.drag ~= nil and S.drag.mode == "move") or not LEAD
+		if pos ~= nil and not S.busy and setting then
 			local reach = markerRadius() * 12
 			if reach < 80 then reach = 80 elseif reach > 400 then reach = 400 end
 			hints = trackNodesNear(pos.x, pos.y, reach)
@@ -2225,11 +2269,14 @@ local function make()
 			if controls.reset ~= nil then buttonEdges(buttons, "reset", controls.reset, false, radius, nil, taken) end
 		end
 		local pathControls = pathControlsAt()
-		if pathControls ~= nil then
+		if pathControls ~= nil and pathControls.build ~= nil then
 			-- The tick is yellow while the game says the path cannot be built as it is.
 			local refused = S.info ~= nil and #S.info.messages > 0
 			buttonEdges(buttons, "build", pathControls.build, true, radius * 1.2, refused and "yellow" or nil, taken)
 			buttonEdges(buttons, "cancel", pathControls.cancel, false, radius * 1.2, nil, taken)
+		end
+		if pathControls ~= nil and pathControls.continue ~= nil then
+			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end
 		placeSigns(bag, heights, taken)
 		placeSigns(bag, slopes, taken)
@@ -2291,7 +2338,7 @@ local function make()
 		elseif choice == "straight" then
 			return tr("Straight: a straight line between the two waypoints.")
 		elseif choice == "parallel" then
-			return tr("Parallel: follows the existing track beside it.")
+			return tr("Parallel: follows the track or street beside it.")
 		elseif spanOf(control) ~= nil then
 			return tr("Click: choose ground, bridge or tunnel for this section.")
 		elseif shapeOf(control) ~= nil then
@@ -2306,6 +2353,8 @@ local function make()
 			return tr("Click: build the whole path.")
 		elseif control == "cancel" then
 			return tr("Click: discard the path.")
+		elseif control == "continue" then
+			return tr("Click: go on drawing from the last waypoint.")
 		end
 		return nil
 	end
@@ -2393,7 +2442,7 @@ local function make()
 		local p = S.selected and S.points[S.selected]
 		if p ~= nil then
 			if p.side ~= nil then
-				lines[#lines + 1] = string.format(tr("Waypoint %d: beside the existing track"), S.selected)
+				lines[#lines + 1] = string.format(p.side.street and tr("Waypoint %d: beside the existing street") or tr("Waypoint %d: beside the existing track"), S.selected)
 			elseif isEnd(S.selected) and p.snap ~= nil then
 				lines[#lines + 1] = string.format(tr("Waypoint %d: docked to the existing track"), S.selected)
 			else
@@ -2447,6 +2496,11 @@ local function make()
 		dropLead()
 		if control == "remove" then
 			removePoint(S.selected)
+			return
+		end
+		if control == "continue" then
+			S.leading = true
+			redraw()
 			return
 		end
 		if control == "build" then
@@ -2513,6 +2567,9 @@ local function make()
 				table.insert(S.points, on.after + 1, point)
 				index = on.after + 1
 			else
+				-- While nothing is being drawn, a click in the open sets nothing: drawing is taken up
+				-- with its button at the last waypoint.
+				if LEAD and not S.leading and realCount() >= 1 then return end
 				point = { x = pos.x, y = pos.y }
 				-- A new waypoint after a raised or lowered one continues at that height: a bridge stays level.
 				local last = S.points[#S.points]
@@ -2641,7 +2698,15 @@ local function make()
 		-- While drawing, the path leads to the cursor. On a button or a waypoint the lead waits where
 		-- it is, so nothing moves under the cursor.
 		if S.leading and at ~= nil and realCount() > 0 then
-			if over == nil and onPoint == nil and S.menu == nil then moveLead(at) end
+			-- Close to the last waypoint there is no lead: its buttons are there, and the path must not
+			-- bend under the cursor on the way to them.
+			local last = S.points[realCount()]
+			local dx, dy = at.x - (last.ex or last.x), at.y - (last.ey or last.y)
+			if dx * dx + dy * dy < (markerRadius() * LEAD_START) ^ 2 then
+				dropLead()
+			elseif over == nil and onPoint == nil and S.menu == nil then
+				moveLead(at)
+			end
 		elseif leadIndex() ~= nil and (S.busy or not S.leading) then
 			dropLead()
 		end
@@ -2927,6 +2992,8 @@ local function make()
 		end,
 		leading = function() return S.leading == true, leadIndex() end,
 		pointControls = function() return controlsAt() end,
+		pathControls = function() return pathControlsAt() end,
+		hints = function() return S.hints, S.hover end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end

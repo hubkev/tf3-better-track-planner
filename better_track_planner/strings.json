@@ -40,7 +40,6 @@
         "Off: normal play. On: the mod also writes what it plans, previews and builds to the game's log file (stdout.txt, lines starting with [BetterTrackPlanner]). Use it for bug reports; leave it Off otherwise. Failures inside the mod are always logged once, whatever this setting.": "Off: normal play. On: the mod also writes what it plans, previews and builds to the game's log file (stdout.txt, lines starting with [BetterTrackPlanner]). Use it for bug reports; leave it Off otherwise. Failures inside the mod are always logged once, whatever this setting.",
         "On": "On",
         "Parallel": "Parallel",
-        "Parallel: follows the existing track beside it.": "Parallel: follows the existing track beside it.",
         "Plan a whole line with waypoints before anything is built: click to set them, drag to move them. Bridges, fly-overs, tunnels and underpasses get their height by themselves. The preview shows the tracks, slope and speed. One click builds it all.": "Plan a whole line with waypoints before anything is built: click to set them, drag to move them. Bridges, fly-overs, tunnels and underpasses get their height by themselves. The preview shows the tracks, slope and speed. One click builds it all.",
         "Rings on the tracks: start or end there to join them.": "Rings on the tracks: start or end there to join them.",
         "Set at least two waypoints first.": "Set at least two waypoints first.",
@@ -74,7 +73,10 @@
         "Click: set the next waypoint. Right click: stop drawing.": "Click: set the next waypoint. Right click: stop drawing.",
         "Click: choose ground, bridge or tunnel for this section.": "Click: choose ground, bridge or tunnel for this section.",
         "Click: choose the shape of this section.": "Click: choose the shape of this section.",
-        "A stop, a sign or a waypoint stands on a street or track that the path joins.": "A stop, a sign or a waypoint stands on a street or track that the path joins."
+        "A stop, a sign or a waypoint stands on a street or track that the path joins.": "A stop, a sign or a waypoint stands on a street or track that the path joins.",
+        "Parallel: follows the track or street beside it.": "Parallel: follows the track or street beside it.",
+        "Waypoint %d: beside the existing street": "Waypoint %d: beside the existing street",
+        "Click: go on drawing from the last waypoint.": "Click: go on drawing from the last waypoint."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -117,7 +119,6 @@
         "Off: normal play. On: the mod also writes what it plans, previews and builds to the game's log file (stdout.txt, lines starting with [BetterTrackPlanner]). Use it for bug reports; leave it Off otherwise. Failures inside the mod are always logged once, whatever this setting.": "Aus: normales Spielen. An: Die Mod schreibt zusätzlich in die Logdatei des Spiels (stdout.txt, Zeilen mit [BetterTrackPlanner]), was sie plant, in der Vorschau zeigt und baut. Für Fehlerberichte gedacht, sonst auf Aus lassen. Fehler innerhalb der Mod werden unabhängig davon immer einmal protokolliert.",
         "On": "An",
         "Parallel": "Parallel",
-        "Parallel: follows the existing track beside it.": "Parallel: folgt dem bestehenden Gleis daneben.",
         "Plan a whole line with waypoints before anything is built: click to set them, drag to move them. Bridges, fly-overs, tunnels and underpasses get their height by themselves. The preview shows the tracks, slope and speed. One click builds it all.": "Plane eine ganze Strecke mit Wegpunkten, bevor etwas gebaut wird: per Klick setzen, per Ziehen verschieben. Brücken, Fly-overs, Tunnel und Unterführungen bekommen ihre Höhe von selbst. Die Vorschau zeigt Gleise, Steigung und Tempo. Ein Klick baut alles.",
         "Rings on the tracks: start or end there to join them.": "Ringe auf den Gleisen: dort starten oder enden, um anzuschließen.",
         "Set at least two waypoints first.": "Setze zuerst mindestens zwei Wegpunkte.",
@@ -151,6 +152,9 @@
         "Click: set the next waypoint. Right click: stop drawing.": "Klick: nächsten Wegpunkt setzen. Rechtsklick: Zeichnen beenden.",
         "Click: choose ground, bridge or tunnel for this section.": "Klick: Gelände, Brücke oder Tunnel für diesen Abschnitt wählen.",
         "Click: choose the shape of this section.": "Klick: Form dieses Abschnitts wählen.",
-        "A stop, a sign or a waypoint stands on a street or track that the path joins.": "Auf einer Straße oder einem Gleis, an das der Pfad anschließt, steht eine Haltestelle, ein Schild oder ein Wegpunkt."
+        "A stop, a sign or a waypoint stands on a street or track that the path joins.": "Auf einer Straße oder einem Gleis, an das der Pfad anschließt, steht eine Haltestelle, ein Schild oder ein Wegpunkt.",
+        "Parallel: follows the track or street beside it.": "Parallel: folgt dem Gleis oder der Straße daneben.",
+        "Waypoint %d: beside the existing street": "Wegpunkt %d: neben der bestehenden Straße",
+        "Click: go on drawing from the last waypoint.": "Klick: vom letzten Wegpunkt aus weiterzeichnen."
     }
 }
