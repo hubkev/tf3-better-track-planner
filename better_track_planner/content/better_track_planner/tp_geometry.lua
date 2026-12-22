@@ -59,15 +59,23 @@ function M.tightest(x0, y0, tx0, ty0, x1, y1, tx1, ty1)
 	return most > 1e-6 and 1 / most or math.huge
 end
 
--- The waypoints without those that sit on their predecessor. Each keeps `index`, its place in the input.
+-- The waypoints without those that sit on their predecessor. Each keeps `index`: its place among the
+-- waypoints of the input that are not `via`. A via point is a place the curve is led through between
+-- two waypoints (see the script: a section that follows an existing track); it has the index of the
+-- waypoint before it. Everything the plan numbers (waypoints, spans, sections) counts without them.
 local function distinct(points)
 	local out = {}
-	for i, p in ipairs(points) do
+	local real = 0
+	for _, p in ipairs(points) do
+		if not p.via then real = real + 1 end
 		local last = out[#out]
 		if last == nil or len2(p.x - last.x, p.y - last.y) >= M.MIN_SPAN then
 			out[#out + 1] = {
-				x = p.x, y = p.y, z = p.z or 0, dir = p.dir, slope = p.slope, auto = p.auto, fixed = p.fixed, straight = p.straight, index = i,
+				x = p.x, y = p.y, z = p.z or 0, dir = p.dir, slope = p.slope, auto = p.auto, fixed = p.fixed, straight = p.straight,
+				index = math.max(real, 1), via = p.via or nil,
 			}
+		elseif p.via then
+			-- A via point on top of its predecessor adds nothing.
 		else
 			if p.dir ~= nil and last.dir == nil then last.dir, last.slope = p.dir, p.slope end
 			-- What comes after the pair is what the second of them says.
@@ -314,7 +322,7 @@ function M.plan(points, opts, heightAt)
 	local function toDistinct(index)
 		local found = 1
 		for i, p in ipairs(pts) do
-			if p.index <= index then found = i end
+			if not p.via and p.index <= index then found = i end
 		end
 		return found
 	end
@@ -517,7 +525,7 @@ function M.plan(points, opts, heightAt)
 	}
 	-- The waypoints where two straight spans meet at an angle, by their place in the input.
 	for i = 1, n do
-		if dirs[i].kink then plan.kinks[#plan.kinks + 1] = pts[i].index end
+		if dirs[i].kink and not pts[i].via then plan.kinks[#plan.kinks + 1] = pts[i].index end
 	end
 	-- How much each crossing lacks: the height the path has there against the height it needs.
 	for _, c in ipairs(allCrossings) do
@@ -532,7 +540,7 @@ function M.plan(points, opts, heightAt)
 		return #plan.nodes
 	end
 
-	local last = addNode(1, 0, pts[1].index)
+	local last = addNode(1, 0, not pts[1].via and pts[1].index or nil)
 	for i = 1, n - 1 do
 		-- The stretches of the span: from waypoint to waypoint, cut at its level crossings.
 		local cuts = { { t = 0 } }
@@ -545,7 +553,7 @@ function M.plan(points, opts, heightAt)
 		for k = 1, count do
 			local t0, t1 = ta + (tb - ta) * (k - 1) / count, ta + (tb - ta) * k / count
 			if k == count then t1 = tb end
-			local node = addNode(i, t1, k == count and tb >= 1 and pts[i + 1].index or nil)
+			local node = addNode(i, t1, k == count and tb >= 1 and not pts[i + 1].via and pts[i + 1].index or nil)
 			if k == count and tb < 1 then
 				-- The node of a level crossing sits on the street.
 				local c = cuts[part + 1]
@@ -554,7 +562,7 @@ function M.plan(points, opts, heightAt)
 				q.crossing = { edge = c.edge, u = c.u }
 			end
 			local a, b = plan.nodes[last], plan.nodes[node]
-			local edge = { n0 = last, n1 = node, length = b.s - a.s, span = i, kind = "ground", maxSlope = 0 }
+			local edge = { n0 = last, n1 = node, length = b.s - a.s, span = pts[i].index, kind = "ground", maxSlope = 0 }
 			-- Ground clearance along the edge decides its kind.
 			local maxClear, minClear = 0, 0
 			local steps = M.PIECES_PER_EDGE
@@ -574,7 +582,7 @@ function M.plan(points, opts, heightAt)
 				end
 				plan.pieces[#plan.pieces + 1] = {
 					x0 = prev.x, y0 = prev.y, z0 = prev.z, x1 = cur.x, y1 = cur.y, z1 = cur.z,
-					slope = slope, edge = #plan.edges + 1, span = i, t0 = t0 + (t1 - t0) * (j - 1) / steps, t1 = t0 + (t1 - t0) * j / steps,
+					slope = slope, edge = #plan.edges + 1, span = pts[i].index, t0 = t0 + (t1 - t0) * (j - 1) / steps, t1 = t0 + (t1 - t0) * j / steps,
 				}
 				prev = cur
 			end
@@ -684,10 +692,7 @@ function M.spanNear(plan, points, x, y, radius)
 		local d = len2(piece.x0 + ex * t - x, piece.y0 + ey * t - y)
 		if d <= radius and (bestD == nil or d < bestD) then best, bestD = piece.span, d end
 	end
-	if best == nil then return nil end
-	-- Spans count the distinct waypoints. Map back to the place in the full list.
-	local pts = distinct(points)
-	return pts[best].index
+	return best
 end
 
 -- ---------------------------------------------------------------- existing edges

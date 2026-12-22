@@ -17,6 +17,8 @@ nothing is built and nothing costs money until you confirm the finished path.
   street at the street's height.
 - **Straight or curved sections.** A second button makes a section a straight line; the sections
   next to it take the bend.
+- **Parallel tracks.** A waypoint snaps one track distance beside an existing track, and a
+  section between two such waypoints can follow that track round its curves.
 - **Slope and speed before you build.** The path is coloured by slope, with signs for the slope of
   each stretch and the speed its curves allow.
 - **Everything on the path.** Height handle and reset sit above the selected waypoint, two
@@ -45,6 +47,9 @@ From the Mod Hub in the game, or by hand:
 - Beside the middle of each section: its two buttons. The left one switches the section between
   ground, bridge and tunnel; neighbouring sections of one kind are one bridge or tunnel. The
   right one switches it between curve and straight.
+- Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from
+  it, at the track's height. Where both ends of a section are beside the same run of track, on
+  the same side, the right button has a third setting: the section follows that track.
 - Yellow ring on a street: a level crossing is built there. A street with a stop or a sign on
   it, a street on a bridge and existing tracks cannot be crossed on the ground.
 - Hold the cursor on a button to read what it does.

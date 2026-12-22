@@ -93,6 +93,8 @@ local function make()
 	local SNAP_MIN = 8          -- smallest reach of docking, metres; it grows with the camera height
 	local SPLIT_MIN = 6         -- a dock on a track keeps this distance to the ends of that track, metres
 	local HINT_MAX = 40         -- most dock hints drawn at once
+	local SIDE_ZOOM = 2         -- a waypoint snaps beside a track while a marker is at most this many track distances wide
+	local FOLLOW_STEP = 45      -- a section that follows a track is led through a point every so many metres
 	local HEIGHT_STEP = 1       -- metres per press of the height buttons
 	local HEIGHT_GRID = 0.5     -- a height dragged at the waypoint moves in these steps, metres
 	local GROUND_CATCH = 0.75   -- a height dragged this close to the ground is the ground again, metres
@@ -452,9 +454,171 @@ local function make()
 	end
 
 	-- Where each waypoint is in effect: an end sits on its dock, every other waypoint at its fixed height or on the ground.
+	-- ---------------------------------------------------------------- beside an existing track
+
+	-- The distance between the middles of two tracks side by side, for the chosen kind of track.
+	local function trackDistance()
+		local d = 5
+		pcall(function()
+			local _, template = trackTemplate()
+			if type(template.trackDistance) == "number" and template.trackDistance > 0 then d = template.trackDistance end
+		end)
+		return d
+	end
+
+	-- The tracks near (x, y): { id, p0, t0, p1, t1 } each.
+	local function tracksAround(x, y, radius)
+		local out = {}
+		for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
+			local edge = component(id, "BASE_EDGE")
+			if edge ~= nil and isTrack(edge) then
+				local p0, t0, p1, t1 = edgeCurve(edge)
+				if p0 ~= nil then out[#out + 1] = { id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1 } end
+			end
+		end
+		return out
+	end
+
+	-- The place beside an existing track that a waypoint at (x, y) snaps to: one track distance to the
+	-- left or right of the nearest track, whichever side (x, y) is on. Only from half to one and a half
+	-- track distances away from that track, where no other track lies yet, and only when the camera is
+	-- close enough to tell the sides apart (`always` skips that).
+	-- { kind = "side", edge, u, sign (1: left of the edge's own direction), x, y, z, tx, ty, slope, d }.
+	local function sideAt(x, y, always)
+		local d = trackDistance()
+		if not always and markerRadius() > d * SIDE_ZOOM then return nil end
+		local ok, found = pcall(function()
+			local tracks = tracksAround(x, y, d * 1.5 + 40)
+			local best
+			for _, t in ipairs(tracks) do
+				local u, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, x, y)
+				local pos, der = geo.edgeAt(t.p0, t.t0, t.p1, t.t1, u)
+				local l = math.sqrt(der.x * der.x + der.y * der.y)
+				if l > 1e-6 then
+					local tx, ty = der.x / l, der.y / l
+					-- Beside the track, not beyond its end.
+					local along = (x - pos.x) * tx + (y - pos.y) * ty
+					if math.abs(along) < 1 and (best == nil or dist < best.dist) then
+						best = { id = t.id, u = u, dist = dist, x = pos.x, y = pos.y, z = pos.z, tx = tx, ty = ty, slope = der.z / l }
+					end
+				end
+			end
+			if best == nil or best.dist < d * 0.5 or best.dist > d * 1.5 then return nil end
+			local sign = ((x - best.x) * -best.ty + (y - best.y) * best.tx) >= 0 and 1 or -1
+			local px, py = best.x - best.ty * sign * d, best.y + best.tx * sign * d
+			for _, t in ipairs(tracks) do
+				if t.id ~= best.id then
+					local _, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, px, py)
+					if dist < d * 0.6 then return nil end
+				end
+			end
+			return {
+				kind = "side", edge = best.id, u = best.u, sign = sign, x = px, y = py, z = best.z,
+				tx = best.tx, ty = best.ty, slope = best.slope, d = d,
+			}
+		end)
+		if ok then return found end
+		warn("search beside the track failed: " .. tostring(found))
+		return nil
+	end
+
+	-- What a waypoint at (x, y) holds on to: a dock on a track (first result) or a place beside one (second).
+	local function snapsAt(x, y)
+		local side = sideAt(x, y)
+		if side ~= nil then return nil, side end
+		return dockAt(x, y, snapRadius()), nil
+	end
+
+	-- The way along the existing tracks from the place of `a` to the place of `b` (both from sideAt):
+	-- a list of { id, from, to } (an edge and the stretch of it, as its own parameter), or nil.
+	local function chainBetween(a, b)
+		if a.edge == b.edge then
+			if math.abs(a.u - b.u) < 1e-4 then return nil end
+			return { { id = a.edge, from = a.u, to = b.u } }
+		end
+		local first = component(a.edge, "BASE_EDGE")
+		if first == nil then return nil end
+		-- Breadth first, edge by edge: each state is an edge and the node it is left through.
+		local queue = { { id = a.edge, out = first.node1 }, { id = a.edge, out = first.node0 } }
+		local seen = { [a.edge .. ":" .. tostring(first.node1)] = true, [a.edge .. ":" .. tostring(first.node0)] = true }
+		local head, last = 1, nil
+		while head <= #queue and #queue < 400 and last == nil do
+			local state = queue[head]
+			head = head + 1
+			for _, id in ipairs(trackEdgesAt(state.out)) do
+				if id ~= state.id and last == nil then
+					local edge = component(id, "BASE_EDGE")
+					if edge ~= nil then
+						local out = edge.node0 == state.out and edge.node1 or edge.node0
+						local key = id .. ":" .. tostring(out)
+						if not seen[key] then
+							seen[key] = true
+							local nxt = { id = id, out = out, enter = state.out, prev = state, depth = (state.depth or 0) + 1, node0 = edge.node0 }
+							if id == b.edge then
+								last = nxt
+							elseif nxt.depth < 40 then
+								queue[#queue + 1] = nxt
+							end
+						end
+					end
+				end
+			end
+		end
+		if last == nil then return nil end
+		local parts = { { id = b.edge, from = last.enter == last.node0 and 0 or 1, to = b.u } }
+		local state = last.prev
+		while state.prev ~= nil do
+			local from = state.enter == state.node0 and 0 or 1
+			table.insert(parts, 1, { id = state.id, from = from, to = 1 - from })
+			state = state.prev
+		end
+		table.insert(parts, 1, { id = a.edge, from = a.u, to = state.out == first.node1 and 1 or 0 })
+		return parts
+	end
+
+	-- A section that follows the track beside it, from the waypoint with the place `a` to the one with
+	-- `b`: the points the curve is led through, each one track distance beside the track, with the
+	-- track's direction, height and slope. Second and third result: whether the path runs along the
+	-- edge of `a` and of `b` in the edge's own direction (1) or against it (-1). nil when the two
+	-- are not beside one run of track, or on different sides of it.
+	local function followVias(a, b)
+		local parts = chainBetween(a, b)
+		if parts == nil then return nil end
+		local vias = {}
+		local side, firstDir, lastDir
+		for k, part in ipairs(parts) do
+			local edge = component(part.id, "BASE_EDGE")
+			local p0, t0, p1, t1
+			if edge ~= nil then p0, t0, p1, t1 = edgeCurve(edge) end
+			if p0 == nil then return nil end
+			local dir = part.to >= part.from and 1 or -1
+			if k == 1 then side, firstDir = a.sign * dir, dir end
+			lastDir = dir
+			local length = geo.edgeLength(p0, t0, p1, t1) * math.abs(part.to - part.from)
+			local count = math.max(1, math.ceil(length / FOLLOW_STEP))
+			for j = 1, count do
+				if not (k == #parts and j == count) then
+					local pos, der = geo.edgeAt(p0, t0, p1, t1, part.from + (part.to - part.from) * j / count)
+					local l = math.sqrt(der.x * der.x + der.y * der.y)
+					if l > 1e-6 then
+						local tx, ty = der.x / l * dir, der.y / l * dir
+						vias[#vias + 1] = {
+							x = pos.x - ty * side * a.d, y = pos.y + tx * side * a.d, z = pos.z,
+							dir = { x = tx, y = ty }, slope = der.z / l * dir, via = true,
+						}
+					end
+				end
+			end
+		end
+		if b.sign * lastDir ~= side then return nil end
+		return vias, firstDir, lastDir
+	end
+
 	local function settle()
 		for i, p in ipairs(S.points) do
-			if isEnd(i) and p.snap ~= nil then
+			if p.side ~= nil then
+				p.ex, p.ey, p.ez = p.side.x, p.side.y, p.side.z
+			elseif isEnd(i) and p.snap ~= nil then
 				p.ex, p.ey, p.ez = p.snap.x, p.snap.y, p.snap.z
 			else
 				p.ex, p.ey, p.ez = p.x, p.y, p.z or terrainZ(p.x, p.y)
@@ -472,15 +636,46 @@ local function make()
 		return best
 	end
 
+	-- The sections that follow the track beside them, by the waypoint they start at: { vias, from, to }
+	-- (see followVias). A section that is asked to and cannot is an ordinary curve again.
+	local function follows()
+		local out = {}
+		for i = 1, #S.points - 1 do
+			local p, q = S.points[i], S.points[i + 1]
+			if p.follow then
+				local vias, from, to
+				if p.side ~= nil and q.side ~= nil then vias, from, to = followVias(p.side, q.side) end
+				if vias ~= nil then out[i] = { vias = vias, from = from, to = to } else p.follow = nil end
+			end
+		end
+		return out
+	end
+
+	-- The waypoints as the geometry takes them, with the points a following section is led through.
 	local function geoPoints()
 		local n = #S.points
 		local out = {}
+		local following = follows()
 		for i, p in ipairs(S.points) do
-			local g = { x = p.ex, y = p.ey, z = p.ez, straight = p.straight == true and i < n or nil }
+			local docked = isEnd(i) and p.snap ~= nil and p.side == nil
+			local g = { x = p.ex, y = p.ey, z = p.ez, straight = p.straight == true and not p.follow and i < n or nil }
 			-- A waypoint on the ground gives no height inside a marked bridge or tunnel.
-			g.auto = p.z == nil and not (isEnd(i) and p.snap ~= nil)
-			g.fixed = p.z ~= nil and not (isEnd(i) and p.snap ~= nil)
-			if isEnd(i) and p.snap ~= nil and n >= 2 then
+			g.auto = p.z == nil and not docked and p.side == nil
+			g.fixed = p.z ~= nil and not docked and p.side == nil
+			if p.side ~= nil and n >= 2 then
+				-- Beside a track the path runs as the track does: along it or against it, as the section
+				-- that follows the track says, or else as the neighbouring waypoints lie.
+				local sign
+				if following[i] ~= nil then
+					sign = following[i].from
+				elseif following[i - 1] ~= nil then
+					sign = following[i - 1].to
+				else
+					local a, b = S.points[math.max(i - 1, 1)], S.points[math.min(i + 1, n)]
+					sign = ((b.ex - a.ex) * p.side.tx + (b.ey - a.ey) * p.side.ty) >= 0 and 1 or -1
+				end
+				g.dir, g.slope = { x = p.side.tx * sign, y = p.side.ty * sign }, p.side.slope * sign
+			elseif docked and n >= 2 then
 				local other = S.points[i == 1 and 2 or n - 1]
 				local e = bestExit(p.snap, other.ex - p.ex, other.ey - p.ey)
 				if e ~= nil then
@@ -492,7 +687,8 @@ local function make()
 					end
 				end
 			end
-			out[i] = g
+			out[#out + 1] = g
+			for _, via in ipairs(following[i] ~= nil and following[i].vias or {}) do out[#out + 1] = via end
 		end
 		return out
 	end
@@ -532,7 +728,7 @@ local function make()
 		local ok, err = pcall(function()
 			local skip = {}
 			for i, p in ipairs(S.points) do
-				if isEnd(i) and p.snap ~= nil then
+				if isEnd(i) and p.snap ~= nil and p.side == nil then
 					if p.snap.kind == "edge" then
 						skip[p.snap.edge] = true
 					else
@@ -687,8 +883,8 @@ local function make()
 		if p == nil or p.ex == nil then return nil end
 		local r = markerRadius()
 		local up, step = r * HANDLE_LIFT, r * 2.3
-		local docked = isEnd(S.selected) and p.snap ~= nil
-		if docked then return nil end
+		local held = p.side ~= nil or (isEnd(S.selected) and p.snap ~= nil)
+		if held then return nil end
 		return {
 			handle = onBoard(p.ex, p.ey, p.ez, 0, up),
 			-- Only a waypoint with a height of its own can give it up.
@@ -797,7 +993,10 @@ local function make()
 	local function removePoint(index)
 		if S.busy or #S.points == 0 then return false end
 		table.remove(S.points, index or #S.points)
-		if #S.points > 0 then S.points[#S.points].seg, S.points[#S.points].straight = nil, nil end
+		if #S.points > 0 then
+			local tail = S.points[#S.points]
+			tail.seg, tail.straight, tail.follow = nil, nil, nil
+		end
 		S.selected = #S.points > 0 and math.min(index or #S.points, #S.points) or nil
 		S.dragging, S.drag = false, nil
 		S.status = nil
@@ -821,7 +1020,7 @@ local function make()
 
 	local function selectedFree()
 		local p = S.selected and S.points[S.selected]
-		if p == nil or S.busy or (isEnd(S.selected) and p.snap ~= nil) then return nil end
+		if p == nil or S.busy or p.side ~= nil or (isEnd(S.selected) and p.snap ~= nil) then return nil end
 		return p
 	end
 
@@ -854,10 +1053,28 @@ local function make()
 	end
 
 	-- Makes the section after waypoint `index` straight, or a curve again.
+	-- Whether the section after waypoint `index` can follow a track: both its ends are beside one
+	-- run of track, on the same side.
+	local function canFollow(index)
+		local p, q = S.points[index], S.points[index + 1]
+		if p == nil or q == nil or p.side == nil or q.side == nil then return false end
+		local ok, vias = pcall(followVias, p.side, q.side)
+		return ok and vias ~= nil
+	end
+
+	-- The shape of the section after waypoint `index`: a curve, then straight, then (where it can)
+	-- following the track beside it, then a curve again.
 	local function toggleStraight(index)
 		local p = S.points[index]
 		if p == nil or S.points[index + 1] == nil or S.busy then return end
-		p.straight = not p.straight or nil
+		if p.follow then
+			p.follow = nil
+		elseif p.straight then
+			p.straight = nil
+			if canFollow(index) then p.follow = true end
+		else
+			p.straight = true
+		end
 		S.status = nil
 		bump()
 	end
@@ -902,7 +1119,7 @@ local function make()
 		local splits, splitOrder, pieces = {}, {}, 0
 		for i, node in ipairs(plan.nodes) do
 			local point = node.waypoint and isEnd(node.waypoint) and S.points[node.waypoint]
-			if point and point.snap ~= nil then
+			if point and point.snap ~= nil and point.side == nil then
 				docks[i] = point.snap
 				if point.snap.kind == "edge" then
 					local list = splits[point.snap.edge]
@@ -1178,7 +1395,12 @@ local function make()
 			if reach < 80 then reach = 80 elseif reach > 400 then reach = 400 end
 			hints = trackNodesNear(pos.x, pos.y, reach)
 			-- The next press, or the waypoint in the hand, would dock here.
-			if not S.dragging or isEnd(S.selected) then hover = dockAt(pos.x, pos.y, snapRadius()) end
+			local dock, side = snapsAt(pos.x, pos.y)
+			if side ~= nil then
+				hover = side
+			elseif not S.dragging or isEnd(S.selected) then
+				hover = dock
+			end
 		end
 		local key = #hints .. ":" .. (hints[1] and hints[1].node or 0) .. ":" .. (hints[#hints] and hints[#hints].node or 0)
 		if hover ~= nil then
@@ -1560,7 +1782,7 @@ local function make()
 		end
 		for i, p in ipairs(S.points) do
 			if p.ex ~= nil then
-				local docked = isEnd(i) and p.snap ~= nil
+				local docked = p.side ~= nil or (isEnd(i) and p.snap ~= nil)
 				local name = "point"
 				if i == S.selected then name = "selected" elseif docked then name = "docked" end
 				local size = i == S.selected and radius * 1.3 or radius
@@ -1582,8 +1804,9 @@ local function make()
 				local kind = S.points[spanOf(name)].seg or "ground"
 				buttonEdges(buttons, kind, place, kind ~= "ground", radius * SPAN_BUTTON, nil, taken, name)
 			else
-				local straight = S.points[shapeOf(name)].straight == true
-				buttonEdges(buttons, straight and "straight" or "curve", place, straight, radius * SPAN_BUTTON, "shape", taken, name)
+				local p = S.points[shapeOf(name)]
+				local shape = p.follow and "parallel" or (p.straight and "straight" or "curve")
+				buttonEdges(buttons, shape, place, shape ~= "curve", radius * SPAN_BUTTON, "shape", taken, name)
 			end
 		end
 		local controls = controlsAt()
@@ -1635,7 +1858,12 @@ local function make()
 		elseif shapeOf(control) ~= nil then
 			local p = S.points[shapeOf(control)]
 			if p == nil then return nil end
-			return tr(p.straight and "This section is straight. Click: make it a curve." or "This section is a curve. Click: make it straight.")
+			if p.follow then return tr("This section follows the track beside it. Click: make it a curve.") end
+			if p.straight then
+				return tr(canFollow(shapeOf(control)) and "This section is straight. Click: let it follow the track beside it."
+					or "This section is straight. Click: make it a curve.")
+			end
+			return tr("This section is a curve. Click: make it straight.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -1724,7 +1952,9 @@ local function make()
 		end
 		local p = S.selected and S.points[S.selected]
 		if p ~= nil then
-			if isEnd(S.selected) and p.snap ~= nil then
+			if p.side ~= nil then
+				lines[#lines + 1] = string.format(tr("Waypoint %d: beside the existing track"), S.selected)
+			elseif isEnd(S.selected) and p.snap ~= nil then
 				lines[#lines + 1] = string.format(tr("Waypoint %d: docked to the existing track"), S.selected)
 			else
 				lines[#lines + 1] = string.format(tr("Waypoint %d: %s m to the ground"), S.selected, heightText(aboveGround(p)))
@@ -1818,7 +2048,7 @@ local function make()
 			if on ~= nil and on.after < #S.points then
 				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
 				local a, b = S.points[on.after], S.points[on.after + 1]
-				point = { x = on.x, y = on.y, seg = a.seg, straight = a.straight }
+				point = { x = on.x, y = on.y, seg = a.seg, straight = a.straight, follow = a.follow }
 				if on.z ~= nil and (a.z ~= nil or b.z ~= nil) then setHeight(point, on.z, GROUND_CATCH) end
 				table.insert(S.points, on.after + 1, point)
 				index = on.after + 1
@@ -1830,8 +2060,11 @@ local function make()
 				S.points[#S.points + 1] = point
 				index = #S.points
 			end
-			-- Docks are found once, where the waypoint is put, so zooming does not undo them.
-			point.snap = dockAt(point.x, point.y, snapRadius())
+			-- Docks are found once, where the waypoint is put, so zooming does not undo them. A waypoint
+			-- put into a section that follows a track is beside that track as well.
+			point.snap, point.side = snapsAt(point.x, point.y)
+			if point.follow then point.snap, point.side = nil, sideAt(point.x, point.y, true) end
+			if point.side ~= nil then point.z = nil end
 			S.drag = { mode = "move", ox = 0, oy = 0 }
 		end
 		S.selected, S.dragging = index, true
@@ -1903,7 +2136,8 @@ local function make()
 					local x, y = pos.x + drag.ox, pos.y + drag.oy
 					if math.abs(x - p.x) > 0.2 or math.abs(y - p.y) > 0.2 then
 						p.x, p.y = x, y
-						p.snap = dockAt(x, y, snapRadius())
+						p.snap, p.side = snapsAt(x, y)
+						if p.side ~= nil then p.z = nil end
 						bump()
 					end
 				end

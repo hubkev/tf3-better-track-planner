@@ -590,7 +590,7 @@ byKey.tpp_clear.onChangeFn(1)
 world.nodes[70] = { position = { x = 0, y = 600, z = 100 } }
 world.nodes[71] = { position = { x = 400, y = 600, z = 104 } }
 world.edges[61] = { roadType = 1, node0 = 70, node1 = 71, objects = {}, typeIndex = -1, tangent0 = { x = 400, y = 0, z = 4 }, tangent1 = { x = 400, y = 0, z = 4 } }
-click(100, 604)
+click(100, 602)
 click(300, 800)
 d = frame()
 check(string.find(details(d), "docked", 1, true) == nil, "dock on a track: the last waypoint is free")
@@ -827,6 +827,115 @@ do
 	world.cursor = { x = 400, y = 6400, z = 100 }
 	check(string.find(hint2(), "Two straight", 1, true) == nil, "shape: two straight halves in one line are no kink")
 	byKey.tpp_clear.onChangeFn(1)
+	world.eye = farEye
+end
+
+-- beside an existing track: a waypoint snaps one track distance to its side, and a section can follow it
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local farEye = world.eye
+	world.eye = { x = 200, y = 6000, z = 1300 }
+	world.nodes[100] = { position = { x = 0, y = 7000, z = 100 } }
+	world.nodes[101] = { position = { x = 200, y = 7000, z = 100 } }
+	world.nodes[102] = { position = { x = 380, y = 7080, z = 104 } }
+	world.edges[80] = { roadType = 1, type = 0, node0 = 100, node1 = 101, objects = {}, tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 200, y = 0, z = 0 } }
+	world.edges[81] = { roadType = 1, type = 0, node0 = 101, node1 = 102, objects = {}, tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 153, y = 129, z = 8 } }
+	local function curve(id)
+		local e = world.edges[id]
+		return world.nodes[e.node0].position, e.tangent0, world.nodes[e.node1].position, e.tangent1
+	end
+	-- how far a place is from the nearer of the two tracks
+	local function off(x, y)
+		local _, d1 = geo.nearestOnEdge(world.nodes[100].position, world.edges[80].tangent0, world.nodes[101].position, world.edges[80].tangent1, x, y)
+		local _, d2 = geo.nearestOnEdge(world.nodes[101].position, world.edges[81].tangent0, world.nodes[102].position, world.edges[81].tangent1, x, y)
+		return math.min(d1, d2)
+	end
+	-- a place `side` metres to the left of the second track at u
+	local function beside(u, side)
+		local p0, t0, p1, t1 = curve(81)
+		local pos, der = geo.edgeAt(p0, t0, p1, t1, u)
+		local l = math.sqrt(der.x * der.x + der.y * der.y)
+		return pos.x - der.y / l * side, pos.y + der.x / l * side
+	end
+	local function hint3()
+		frame()
+		local tooltip = parts(frame()).ActionTooltip
+		return tooltip and tooltip.param.message.message or ""
+	end
+	click(50, 7004); click(150, 7006.5)
+	check(string.find(tip(), "Waypoint 2: beside the existing track", 1, true) ~= nil, "beside: a waypoint 6.5 m from a track holds on beside it (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp7 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local worst, flat = 0, true
+	for _, nd in ipairs(sp7.nodesToAdd) do
+		worst = math.max(worst, math.abs(nd.comp.position.y - 7005))
+		if not near(nd.comp.position.z, 100, 1e-6) then flat = false end
+	end
+	check(worst < 1e-6 and flat and #(sp7.edgesToRemove or {}) == 0, "beside: between two such waypoints the track is built 5 m beside the old one, at its height, and the old one stays (" .. worst .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- a third waypoint beside the curved track: as a curve the section does not keep the distance
+	local bx, by = beside(0.85, 4)
+	click(bx, by)
+	check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 3: beside the existing track", 1, true) ~= nil, "beside: a third waypoint beside the curved track (" .. tip() .. ")")
+	local function spread()
+		local lo, hi = math.huge, 0
+		local d = frame()
+		byKey.tpp_build.onChangeFn(1)
+		for _, nd in ipairs(world.sent[#world.sent].cmd.proposal.streetProposal.nodesToAdd) do
+			local q = nd.comp.position
+			if q.x > 150 then
+				local o = off(q.x, q.y)
+				lo, hi = math.min(lo, o), math.max(hi, o)
+			end
+		end
+		world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+		return lo, hi
+	end
+	local lo, hi = spread()
+	check(hi - lo > 0.3, "beside: as a plain curve the section drifts from the track (" .. lo .. " to " .. hi .. ")")
+	-- the shape button: curve, straight, following the track
+	local function pressShape(i)
+		frame()
+		local c = exports.spanControls()["shape" .. i]
+		world.cursor = aim(c.x, c.y, c.z)
+		mouse(T.Pressed, 0); mouse(T.Released, 0)
+		frame()
+		c = exports.spanControls()["shape" .. i]
+		world.cursor = aim(c.x, c.y, c.z)
+	end
+	pressShape(2)
+	check(hint3() == "This section is straight. Click: let it follow the track beside it.", "follow: offered where both ends are beside one run of track (" .. hint3() .. ")")
+	pressShape(2)
+	check(hint3() == "This section follows the track beside it. Click: make it a curve.", "follow: the next click lets the section follow the track (" .. hint3() .. ")")
+	lo, hi = spread()
+	check(lo > 4.9 and hi < 5.1, "follow: every built node is 5 m beside the track, round the curve (" .. lo .. " to " .. hi .. ")")
+	check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "follow: the points it is led through are no waypoints (" .. tip() .. ")")
+	check(exports.spanControls().span3 == nil and exports.spanControls().shape2 ~= nil, "follow: and make no sections of their own")
+	-- a waypoint put into the following section is beside the track too, and both halves follow
+	local ix, iy = beside(0.4, 5)
+	click(ix, iy)
+	check(string.find(tip(), "4 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 3: beside the existing track", 1, true) ~= nil, "follow: a waypoint put into it is beside the track (" .. tip() .. ")")
+	lo, hi = spread()
+	check(lo > 4.9 and hi < 5.1, "follow: both halves still follow (" .. lo .. " to " .. hi .. ")")
+	mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 11, 10); mouse(T.Released, 2, 11, 10)
+	pressShape(2)
+	check(hint3() == "This section is a curve. Click: make it straight.", "follow: one more click and it is a curve again (" .. hint3() .. ")")
+	-- the far end on the other side of the track: the section cannot follow
+	byKey.tpp_undo.onChangeFn(1)
+	bx, by = beside(0.85, -4)
+	click(bx, by)
+	pressShape(2)
+	check(hint3() == "This section is straight. Click: make it a curve.", "follow: not offered when the ends are on different sides (" .. hint3() .. ")")
+	-- from far away the sides cannot be told apart: the waypoint docks onto the track instead
+	byKey.tpp_clear.onChangeFn(1)
+	local camera = api.gui.camera
+	local height = camera.getHeightAboveTerrain
+	camera.getHeightAboveTerrain = function() return 2000 end
+	click(100, 7004)
+	check(string.find(tip(), "beside", 1, true) == nil, "beside: not from far away (" .. tip() .. ")")
+	camera.getHeightAboveTerrain = height
+	byKey.tpp_clear.onChangeFn(1)
+	world.edges[80], world.edges[81], world.nodes[100], world.nodes[101], world.nodes[102] = nil, nil, nil, nil, nil
 	world.eye = farEye
 end
 
