@@ -1,0 +1,34 @@
+{
+  "modId": "better_track_planner",
+  "revision": 4,
+  "dependencies": null,
+  "incompatibilities": null,
+  "options": null,
+  "preRunScript": {
+    "fileName": ""
+  },
+  "runScript": {
+    "fileName": ""
+  },
+  "postRunScript": {
+    "fileName": ""
+  },
+  "severityAdd": "None",
+  "severityRemove": "None",
+  "cosmetic": false,
+  "visible": true,
+  "url": "",
+  "params": [
+    {
+      "key": "btp_log",
+      "name": "Debug log",
+      "tooltip": "Off: normal play. On: the mod also writes what it plans, previews and builds to the game's log file (stdout.txt, lines starting with [BetterTrackPlanner]). Use it for bug reports; leave it Off otherwise. Failures inside the mod are always logged once, whatever this setting.",
+      "uiType": "Button",
+      "values": [
+        "Off",
+        "On"
+      ],
+      "defaultIndex": 0
+    }
+  ]
+}

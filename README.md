@@ -1,0 +1,109 @@
+# Better Track Planner
+
+A mod for Transport Fever 3. Plan a whole rail line with waypoints, change it until it fits,
+and build it in one click.
+
+The track tool of the game builds piece by piece. Better Track Planner turns that around:
+nothing is built and nothing costs money until you confirm the finished path.
+
+## Features
+
+- **Long lines in one go.** Set waypoints across the map, drag them, add or remove them.
+- **Bridges and fly-overs.** Mark where a bridge starts and ends. It sits level, 12 m above the
+  tracks and streets it crosses, and the ramps on both sides are worked out for you.
+- **Tunnels and underpasses.** Mark start and end, and the tunnel goes 12 m below what it crosses.
+  Where there is less than 9 m of ground above the track, it runs in a cutting.
+- **Slope and speed before you build.** The path is coloured by slope, with signs for the slope of
+  each stretch and the speed its curves allow.
+- **Everything at the waypoint.** Height handle, bridge, tunnel and reset sit above the selected
+  waypoint; build and cancel sit at the end of the path.
+- **Joins existing tracks**, also in the middle of a segment.
+- **Real preview** of tracks, bridges and tunnels, with cost and what is in the way.
+- **Underground view** from the toolbar, as in the game's own track tool.
+- English and German.
+
+## Install
+
+From the Mod Hub in the game, or by hand:
+
+1. In the game: Settings > Advanced > open the user data folder
+   (Steam on Windows: `...\Steam\userdata\<Steam ID>\3493540\local\`).
+2. Copy the folder `better_track_planner` into the subfolder `staging_area`.
+3. Activate the mod for your savegame (mod list of a new game, or when loading).
+4. Open the rail construction menu and pick Better Track Planner.
+
+## Use
+
+- Click on the ground: set a waypoint. Click on the path: insert one. Drag: move it.
+- Right click on a waypoint: remove it.
+- Above the selected waypoint: bridge | height handle (drag) | tunnel | back to the ground.
+- Rings on existing tracks: start or end there to join them.
+- Path colour: green / yellow / red by slope.
+- Tick at the last waypoint: build everything. Cross: drop the path.
+- If the game refuses the build, nothing is built and the path stays.
+
+One track per path. There is no undo after the build, so save first.
+
+The mod setting "Debug log" writes what the mod plans and builds to
+`...\local\crash_dump\stdout.txt` (lines with `[BetterTrackPlanner]`). It is off by default;
+failures inside the mod are always logged once.
+
+## Development
+
+### Layout
+
+| Path | Contents |
+| --- | --- |
+| `better_track_planner/` | The mod, exactly as the game loads and uploads it |
+| `better_track_planner/content/better_track_planner/better_track_planner.script.lua` | The tool: input, overlay, preview, build |
+| `better_track_planner/content/better_track_planner/tp_geometry.lua` | Path geometry: curves, height profile, crossings (no game API) |
+| `better_track_planner/content/better_track_planner/tp_glyphs.lua` | Line font and icons of the overlay |
+| `better_track_planner/strings.json` | Texts, English and German |
+| `better_track_planner/_metadata/` | Mod Hub page: description, cover (`0.png`), gallery, mod.io id |
+| `tests/` | Tests against a stub of the game API, and a renderer for the overlay |
+| `tools/` | Helper scripts |
+
+### Link the working copy into the game
+
+The game loads local mods from its staging area. Link the mod folder there once, instead of
+copying it after every change:
+
+```
+tools\link-staging.bat
+```
+
+This creates a directory junction `staging_area\better_track_planner` that points to
+`better_track_planner` in this repository. A folder that already exists there is moved to
+`.staging-backup/` first. The game also writes into the mod folder when it uploads
+(`mod.json`, `_metadata/mod.io_fileid.txt`), so those changes show up in `git status`.
+
+Reloading a savegame is enough to pick up changes to the scripts.
+
+### Tests
+
+The tests run the mod's Lua files against a stub of the game API under Lua 5.1, Lua 5.4 and
+LuaJIT. They need Python 3 and [lupa](https://pypi.org/project/lupa/):
+
+```
+pip install lupa
+python tests/run.py
+```
+
+`tests/render.py` draws the overlay of the test scene to a PNG (needs Pillow as well):
+
+```
+python tests/render.py better_track_planner out/overlay.png 150 8930 170 150 9030 109
+```
+
+The stub is a model of the game, not the game: what passes here still has to be tried in it.
+
+### Publish
+
+1. Raise `revision` in `better_track_planner/mod.json`.
+2. In the game: Mod Hub > My Mods > Better Track Planner > Upload.
+3. Commit what the upload changed, and tag the release.
+
+## AI disclosure
+
+The code, texts and icons of this mod were written by an AI assistant (Claude by Anthropic)
+under the author's direction. The author designed the features and tested them in the game.

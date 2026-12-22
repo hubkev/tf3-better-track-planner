@@ -1,0 +1,781 @@
+-- Tests of the mod against a stub of the game. MOD_ROOT is set by the runner.
+local CONTENT = MOD_ROOT .. "/content"
+local failures, checks = 0, 0
+local function check(cond, what)
+	checks = checks + 1
+	if not cond then
+		failures = failures + 1
+		io.write("FAIL: " .. what .. "\n")
+	end
+end
+local function near(a, b, eps) return math.abs(a - b) <= (eps or 1e-6) end
+
+-- ------------------------------------------------------------ geometry
+local geo = dofile(CONTENT .. "/better_track_planner/tp_geometry.lua")
+
+do -- straight, flat
+	local plan = geo.plan({ { x = 0, y = 0, z = 10 }, { x = 200, y = 0, z = 10 } }, { edgeLength = 40 })
+	check(plan ~= nil and #plan.edges == 5 and #plan.nodes == 6, "straight: 5 edges of 40 m")
+	check(near(plan.length, 200, 1e-6), "straight: length 200")
+	check(near(plan.maxSlope, 0), "straight: flat")
+	for _, e in ipairs(plan.edges) do
+		check(near(e.length, 40, 1e-6) and near(e.t0.x, 40, 1e-6) and near(e.t0.y, 0) and near(e.t1.x, 40, 1e-6), "straight: tangent is direction times length")
+		check(e.kind == "ground", "straight: ground")
+	end
+end
+
+do -- two free waypoints at different heights: one even ramp
+	local plan = geo.plan({ { x = 0, y = 0, z = 0 }, { x = 400, y = 0, z = 10 } }, { edgeLength = 40 })
+	check(near(plan.maxSlope, 0.025, 1e-9), "ramp: even slope 2.5 %")
+	check(near(plan.nodes[#plan.nodes].z, 10, 1e-9), "ramp: ends at the waypoint height")
+end
+
+do -- flyover profile: up, flat over the top, down; no overshoot
+	local pts = { { x = 0, y = 0, z = 0, slope = 0, dir = { x = 1, y = 0 } }, { x = 400, y = 0, z = 8 }, { x = 500, y = 0, z = 8 }, { x = 900, y = 0, z = 0 } }
+	local plan = geo.plan(pts, { edgeLength = 40, bridgeFrom = 4 }, function() return 0 end)
+	local top = 0
+	for _, n in ipairs(plan.nodes) do if n.z > top then top = n.z end end
+	check(top <= 8 + 1e-9, "flyover: no overshoot above 8 m (" .. top .. ")")
+	check(near(plan.nodes[1].slope, 0), "flyover: starts level")
+	check(plan.bridgeLength > 100 and plan.bridgeLength < 700, "flyover: the raised part is a bridge (" .. plan.bridgeLength .. ")")
+	check(plan.edges[1].kind == "ground", "flyover: starts on the ground")
+	-- neighbouring edges agree at their shared node
+	for i = 1, #plan.edges - 1 do
+		local a, b = plan.edges[i], plan.edges[i + 1]
+		local la, lb = a.length, b.length
+		check(near(a.t1.x / la, b.t0.x / lb, 1e-9) and near(a.t1.y / la, b.t0.y / lb, 1e-9) and near(a.t1.z / la, b.t0.z / lb, 1e-9),
+			"flyover: direction and slope are continuous at node " .. a.n1)
+	end
+	check(plan.maxSlope > 0.02 and plan.maxSlope < 0.04, "flyover: steepest slope plausible (" .. plan.maxSlope .. ")")
+end
+
+do -- curve: passes through the waypoints, directions continuous, positions on a smooth curve
+	local pts = { { x = 0, y = 0, z = 0 }, { x = 200, y = 0, z = 0 }, { x = 300, y = 150, z = 0 }, { x = 300, y = 400, z = 0 } }
+	local plan = geo.plan(pts, { edgeLength = 40 })
+	local hit = 0
+	for _, n in ipairs(plan.nodes) do
+		if n.waypoint ~= nil then
+			hit = hit + 1
+			check(near(n.x, pts[n.waypoint].x, 1e-9) and near(n.y, pts[n.waypoint].y, 1e-9), "curve: node on waypoint " .. n.waypoint)
+		end
+		check(near(n.dx * n.dx + n.dy * n.dy, 1, 1e-9), "curve: unit direction")
+	end
+	check(hit == 4, "curve: every waypoint is a node")
+	for _, e in ipairs(plan.edges) do
+		local a, b = plan.nodes[e.n0], plan.nodes[e.n1]
+		local chord = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+		check(e.length >= chord - 1e-6 and e.length < chord * 1.1, "curve: edge length close to its chord")
+		check(e.length > 15 and e.length < 70, "curve: edge length near the target (" .. e.length .. ")")
+		-- turn within one edge stays small
+		local dot = a.dx * b.dx + a.dy * b.dy
+		check(dot > 0.85, "curve: turn per edge below 32 degrees (dot " .. dot .. ")")
+	end
+end
+
+do -- tunnel and helpers
+	local plan = geo.plan({ { x = 0, y = 0, z = 0 }, { x = 400, y = 0, z = 0 } }, { edgeLength = 40, tunnelFrom = 6 },
+		function(x) if x > 150 and x < 250 then return 20 end return 0 end)
+	check(plan.tunnelLength > 60 and plan.tunnelLength < 200, "tunnel: under the hill (" .. plan.tunnelLength .. ")")
+	check(geo.plan({ { x = 0, y = 0, z = 0 } }) == nil, "one waypoint: no plan")
+	check(geo.plan({ { x = 0, y = 0, z = 0 }, { x = 0.2, y = 0, z = 0 } }) == nil, "two waypoints on one spot: no plan")
+	check(geo.pick({ { x = 0, y = 0 }, { x = 50, y = 0 } }, 48, 1, 5) == 2, "pick: nearest waypoint")
+	check(geo.pick({ { x = 0, y = 0 } }, 48, 1, 5) == nil, "pick: none in reach")
+	check(geo.spanNear(plan, { { x = 0, y = 0 }, { x = 400, y = 0 } }, 120, 3, 5) == 1, "spanNear: on the curve")
+	check(geo.spanNear(plan, { { x = 0, y = 0 }, { x = 400, y = 0 } }, 120, 30, 5) == nil, "spanNear: off the curve")
+	check(geo.slopeClass(0.01, 0.025) == "green" and geo.slopeClass(0.02, 0.025) == "yellow" and geo.slopeClass(0.03, 0.025) == "red", "slope classes")
+end
+
+do -- a marked bridge rises over what it crosses, a marked tunnel dives under it
+	local pts = { { x = 0, y = 0, z = 0, auto = true }, { x = 300, y = 40, z = 0, auto = true }, { x = 600, y = 0, z = 0, auto = true } }
+	local track = { p0 = { x = 300, y = -100, z = 2 }, t0 = { x = 0, y = 200, z = 0 }, p1 = { x = 300, y = 100, z = 2 }, t1 = { x = 0, y = 200, z = 0 } }
+	local asked
+	local function curves(polyline, kind)
+		asked = kind
+		return { track }
+	end
+	local plan = geo.plan(pts, { edgeLength = 40, sections = { { from = 1, to = 3, kind = "bridge" } }, curves = curves }, function() return 0 end)
+	check(asked == "bridge" and #plan.crossings == 1 and near(plan.crossings[1].x, 300, 1e-6) and near(plan.crossings[1].need, 10, 1e-9), "section: one crossing, 8 m above the track")
+	local top, atCrossing = 0, nil
+	for _, nd in ipairs(plan.nodes) do
+		if nd.z > top then top = nd.z end
+		if math.abs(nd.x - 300) < 25 and (atCrossing == nil or math.abs(nd.x - 300) < math.abs(atCrossing.x - 300)) then atCrossing = nd end
+	end
+	check(near(top, 10, 1e-3), "section: the bridge tops out at the needed height (" .. top .. ")")
+	check(atCrossing ~= nil and near(atCrossing.z, 10, 0.05), "section: level over the crossing, the waypoint on the ground between gives no height")
+	check(near(plan.nodes[1].z, 10, 1e-9) and near(plan.nodes[#plan.nodes].z, 10, 1e-9) and near(plan.maxSlope, 0, 1e-9), "section: its end waypoints are on its level, the bridge is level")
+	local ramp = geo.plan({ { x = -300, y = 0, z = 0, auto = true }, pts[1], pts[2], pts[3], { x = 900, y = 0, z = 0, auto = true } },
+		{ edgeLength = 40, sections = { { from = 2, to = 4, kind = "bridge" } }, curves = curves }, function() return 0 end)
+	local wp = {}
+	for _, nd in ipairs(ramp.nodes) do if nd.waypoint then wp[nd.waypoint] = nd end end
+	check(near(wp[1].z, 0) and near(wp[2].z, 10, 1e-9) and near(wp[4].z, 10, 1e-9) and near(wp[5].z, 0), "section: the ramps are outside, between the ends and their neighbours")
+	check(near(wp[2].slope, 0, 1e-9) and ramp.edges[1].kind == "ground", "section: the track is level where the bridge starts")
+	for _, e in ipairs(plan.edges) do check(e.kind == "bridge", "section: every edge is a bridge") end
+	check(near(plan.bridgeLength, plan.length, 1e-6), "section: bridge length is the section")
+	local under = geo.plan(pts, { edgeLength = 40, sections = { { from = 1, to = 3, kind = "tunnel" } }, curves = curves }, function() return 0 end)
+	local low = 0
+	for _, nd in ipairs(under.nodes) do if nd.z < low then low = nd.z end end
+	check(near(low, -8, 1e-3) and under.edges[3].kind == "tunnel", "section: the tunnel passes 10 m below the track (" .. low .. ")")
+	local shallow = geo.plan(pts, { edgeLength = 40, tunnelFrom = 9, sections = { { from = 1, to = 3, kind = "tunnel" } }, curves = curves }, function() return 0 end)
+	local tunnels = 0
+	for _, e in ipairs(shallow.edges) do if e.kind == "tunnel" then tunnels = tunnels + 1 end end
+	check(tunnels == 0 and shallow.tunnelLength == 0, "section: a marked tunnel with less than 9 m of ground above it is a cutting (" .. tunnels .. ")")
+	local fixed = geo.plan({ { x = 0, y = 0, z = 0 }, { x = 300, y = 40, z = 20 }, { x = 600, y = 0, z = 0 } }, { edgeLength = 40, sections = { { from = 1, to = 3, kind = "bridge" } }, curves = curves }, function() return 0 end)
+	top = 0
+	for _, nd in ipairs(fixed.nodes) do if nd.z > top then top = nd.z end end
+	check(near(top, 20, 1e-6), "section: a waypoint with a fixed height keeps it")
+	local half = geo.plan(pts, { edgeLength = 40, sections = { { from = 2, to = 3, kind = "bridge" } }, curves = function() return {} end }, function() return 0 end)
+	check(half.edges[1].kind == "ground" and half.edges[#half.edges].kind == "bridge", "section: only between its two waypoints")
+end
+
+do -- docked end: forced direction is kept, the free end makes an arc
+	local plan = geo.plan({ { x = 0, y = 0, z = 5, dir = { x = 1, y = 0 }, slope = 0 }, { x = 100, y = 100, z = 5 } }, { edgeLength = 40 })
+	check(near(plan.nodes[1].dx, 1) and near(plan.nodes[1].dy, 0), "docked: leaves along the given direction")
+	local last = plan.nodes[#plan.nodes]
+	check(near(last.dx, 0, 1e-9) and near(last.dy, 1, 1e-9), "docked: arrives at a right angle, as a quarter circle does")
+end
+
+-- ------------------------------------------------------------ tool script against a stub of the game
+local created = {}
+setmetatable(_G, { __newindex = function(t, k, v) created[#created + 1] = k; rawset(t, k, v) end })
+
+local function ctor(fields)
+	return { new = function(a, b, c, d)
+		local o = {}
+		if fields then for i, f in ipairs(fields) do o[f] = ({ a, b, c, d })[i] end end
+		return o
+	end }
+end
+
+local world = { eye = { x = 0, y = -1500, z = 1500 }, cursor = nil, nodes = {}, edges = {}, sent = {}, events = {}, steps = {}, year = 1950 }
+local T = { Pressed = 1, Released = 2, Clicked = 3, Moved = 4, PressedOutside = 5 }
+local function terrain(v) if v.x > 380 and v.x < 520 then return 100 end return 100 end
+
+rawset(_G, "api", {
+	type = {
+		Vec2f = ctor({ "x", "y" }), Vec3f = ctor({ "x", "y", "z" }), Vec4f = ctor({ "x", "y", "z", "w" }),
+		EdgeGeometry = { new = function() return {} end, Straight = ctor(), Arc = ctor() },
+		NodeAndEntity = { new = function() return { comp = {} } end },
+		SegmentAndEntity = { new = function() return { comp = {}, playerOwned = {} } end },
+		SimpleProposal = { new = function() return { streetProposal = {} } end },
+		LayerConfig = { new = function() return {} end },
+		Context = ctor(), PlayerOwned = ctor(),
+		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", PLAYER_OWNED = "PLAYER_OWNED" },
+		enum = {
+			Carrier = { ROAD = 0, RAIL = 1 },
+			RoadType = { STREET = 0, TRACK = 1 }, BaseEdgeType = { NORMAL = 0, BRIDGE = 1, TUNNEL = 2 },
+			ScriptParamType = { Button = "Button", Slider = "Slider", ComboBox = "ComboBox" },
+			ScriptParamLocation = { Toolbar = "Toolbar" },
+		},
+	},
+	engine = {
+		config = { getModParams = function() return { better_track_planner = { btp_log = world.logSetting or 2 } } end },
+		terrain = { getHeightAt = terrain },
+		getComponent = function(id, kind)
+			if kind == "BASE_NODE" then return world.nodes[id] end
+			if kind == "PLAYER_OWNED" then return world.edges[id] and { player = 9 } or nil end
+			local e = world.edges[id]
+			if e == nil then return nil end
+			local copy = {}
+			for k, v in pairs(e) do copy[k] = v end
+			return copy
+		end,
+		system = { streetSystem = { getNodeSegments = function() return {} end, getNodeTrackSegments = function(node)
+			local out = {}
+			for id, e in pairs(world.edges) do
+				if e.node0 == node or e.node1 == node then out[#out + 1] = id end
+			end
+			return out
+		end } },
+		util = {
+			getYear = function() return world.year end,
+			getPlayer = function() return 7 end,
+			octree = { findEntitiesInCircle = function(c, r, kind)
+				local out = {}
+				if kind == "BASE_NODE" then
+					for id, n in pairs(world.nodes) do
+						if math.sqrt((n.position.x - c.x) ^ 2 + (n.position.y - c.y) ^ 2) <= r then out[#out + 1] = id end
+					end
+				else
+					for id in pairs(world.edges) do out[#out + 1] = id end
+				end
+				return out
+			end },
+		},
+	},
+	res = {
+		streetTemplateRep = {
+			find = function(name)
+				if name == "::/infrastructure/track/standard/standard.street_template" then return 1 end
+				if name == "::/infrastructure/track/standard/standard_catenary.street_template" then return 2 end
+				if name == "::/infrastructure/track/simple/simple.street_template" then return 3 end
+				return -1
+			end,
+			get = function(id)
+				return { streetStyle = "style" .. id, laneConfigs = { { speed = 100 / 3.6 } }, trackDistance = 5, minCurveRadius = 40,
+					availability = { yearFrom = id == 2 and 1930 or 0, yearTo = 0 } }
+			end,
+		},
+		bridgeTypeRep = { kind = "bridge", get = function(id) return { speedLimit = id == 1 and 90 / 3.6 or 60 / 3.6 } end },
+		tunnelTypeRep = { kind = "tunnel" },
+	},
+	cmd = {
+		makeWorldBuildProposalCmd = function(proposal, context, ignoreErrors, playerInitiated)
+			return { proposal = proposal, context = context, ignoreErrors = ignoreErrors, playerInitiated = playerInitiated }
+		end,
+		sendCommand = function(cmd, callback) world.sent[#world.sent + 1] = { cmd = cmd, callback = callback } end,
+	},
+	gui = {
+		mouse = {
+			Event = { Type = T },
+			hasTerrainPosition = function() return world.cursor ~= nil end,
+			getTerrainPosition = function() return world.cursor end,
+		},
+		camera = {
+			getHeightAboveTerrain = function() return 300 end,
+			-- seen from the south, from well above
+			getEye = function() return world.eye end,
+			getCameraData = function()
+				local look = rawget(_G, "SCENE") and SCENE.look
+				if look == nil then error("no camera data in this stub") end
+				return { look.x, look.y, 0, 0, 0 }
+			end,
+		},
+		fireReactEvent = function(name, payload)
+			for _, h in ipairs(world.events[name] or {}) do h(name, payload) end
+		end,
+	},
+})
+
+-- react: hooks are kept per instance, in call order
+local instance
+local function hook(make)
+	instance.at = instance.at + 1
+	if instance.hooks[instance.at] == nil then instance.hooks[instance.at] = make() end
+	return instance.hooks[instance.at]
+end
+local reactStub = {
+	RegisterRecipe = function(name, fn) return fn end,
+	useState = function(v)
+		return hook(function()
+			local s = { v = v }
+			function s:old() return self.v end
+			function s:set(x) self.v = x end
+			return s
+		end)
+	end,
+	useRef = function(v)
+		return hook(function()
+			local r = { v = v }
+			function r:get() return self.v end
+			function r:set(x) self.v = x end
+			return r
+		end)
+	end,
+	onEvent = function(name, fn)
+		if instance.rendered then return end
+		world.events[name] = world.events[name] or {}
+		table.insert(world.events[name], fn)
+	end,
+	onStep = function(fn) if not instance.rendered then world.steps[#world.steps + 1] = fn end end,
+	onMount = function(fn) instance.mount = fn end,
+	onUnmount = function(fn) instance.unmount = fn end,
+}
+local function widget(kind) return function(p) p.widget = kind return p end end
+local builtinStub = {
+	Selector = widget("Selector"), EdgeRenderable = widget("EdgeRenderable"), ActionTooltip = widget("ActionTooltip"),
+	ActionDescriptor = widget("ActionDescriptor"), ProposalViewer = widget("ProposalViewer"), LayerConfig = widget("LayerConfig"), BoxLayout = widget("BoxLayout"), TextView = widget("TextView"),
+	type = { Orientation = { Horizontal = "H" }, EdgeRenderable = { Edge = { new = function(g) return { geometry = g } end } } },
+}
+rawset(_G, "ug_require", function(path)
+	if path == "::/gui/main/react.lua" then return reactStub end
+	if path == "::/gui/main/builtin.lua" then return builtinStub end
+	if path == "::/gui/construction/construction_react_util.tl" then return { SimpleTooltipRecipe = function() end } end
+	if path == "better_track_planner::/better_track_planner/tp_geometry.lua" then return geo end
+	if path == "better_track_planner::/better_track_planner/tp_glyphs.lua" then return dofile(CONTENT .. "/better_track_planner/tp_glyphs.lua") end
+	if path == "::/gui/main/menu_category_util.tl" then
+		return {
+			createNoObject = function(kind) return { id = -1, name = "No " .. kind, speedLimit = 0 } end,
+			getAvailableObjectsSorted = function(rep, year)
+				if rep.kind == "tunnel" then return { { id = 3, name = "tunnel", speedLimit = 30, carriers = { 1 } } } end
+				return {
+					{ id = 0, name = "trestle", speedLimit = 16, carriers = { 1 }, isAutoSelectable = true },
+					{ id = 1, name = "stone", speedLimit = 25, carriers = { 1 }, isAutoSelectable = true },
+					{ id = 2, name = "road only", speedLimit = 99, carriers = { 0 }, isAutoSelectable = true },
+				}
+			end,
+		}
+	end
+	error("unknown module " .. path)
+end)
+rawset(_G, "_", function(s) return s end)
+local printed = {}
+local realPrint = print
+rawset(_G, "print", function(...) printed[#printed + 1] = table.concat({ ... }, " ") end)
+
+local chunkResult = dofile(CONTENT .. "/better_track_planner/better_track_planner.script.lua")
+check(type(data) == "function", "script: defines data()")
+local exports = data()
+check(exports == chunkResult and type(exports.getDefinition) == "function", "script: data() and the file return the same table with getDefinition")
+check(#created == 1 and created[1] == "data", "script: the only new global is data (" .. table.concat(created, ",") .. ")")
+
+local res = dofile(CONTENT .. "/better_track_planner/better_track_planner.res.lua")
+local resData = data()
+rawset(_G, "data", nil)
+check(resData.type == "construction_tool" and resData.data.getDefinitionFn.fileName == "better_track_planner::/better_track_planner/better_track_planner.script@getDefinition", "res: names the script function")
+
+local def = exports.getDefinition("better_track_planner::/better_track_planner/better_track_planner.res")
+check(def.action == "ACTION_CUSTOM" and type(def.customAction.recipe) == "function", "definition: custom action with the recipe")
+check(def.menuCategory.categories[1].category == "rail_tools", "definition: in the rail tools")
+local byKey = {}
+for _, p in ipairs(def.params) do
+	byKey[p.key] = p
+	if p.getFilterObjectsFn == nil then
+		check(p.defaultIndex >= 1 and p.defaultIndex <= #p.values, "param " .. p.key .. ": default inside its values")
+	end
+	check(p.location == "Toolbar" and p.checkEnabledFn() == "Enabled", "param " .. p.key .. ": toolbar, enabled")
+end
+do
+	local objects, best = byKey.tpp_bridge.getFilterObjectsFn()
+	check(#objects == 3 and objects[1].id == -1 and objects[2].name == "trestle" and objects[3].name == "stone", "bridge choice: none, then the rail bridges of the year")
+	check(objects[best].name == "stone", "bridge choice: the fastest bridge is the default")
+	objects, best = byKey.tpp_tunnel.getFilterObjectsFn()
+	check(#objects == 2 and objects[best].id == 3, "tunnel choice: none and the tunnel")
+end
+
+-- mount two instances of the recipe, as the menu may
+local actionFn, aborted
+local param = {
+	isActive = true,
+	setActionFn = function(fn) actionFn = fn end,
+	getCurrentParams = function() return { tpp_track = 2, tpp_catenary = 2, tpp_slope = 250, tpp_bridge_from = 3, tpp_bridge = 1, tpp_tunnel = 3, tpp_preview = 1 } end,
+	abort = function() aborted = true end,
+}
+local instances = { { hooks = {}, at = 0 }, { hooks = {}, at = 0 } }
+local function render(i)
+	instance = instances[i]
+	instance.at = 0
+	local out = def.customAction.recipe(param)
+	instance.rendered = true
+	return out
+end
+render(1); render(2)
+local function frame()
+	for _, s in ipairs(world.steps) do s() end
+	render(1); render(2)
+	instance = instances[1]
+	instance.at = 100
+	local d = actionFn()
+	return d
+end
+-- The state of the path in words, after the frame given.
+local function details(_frame)
+	return exports.detailText()
+end
+local function parts(d)
+	local out = {}
+	for _, c in ipairs(d.children) do out[c.widget] = c end
+	return out
+end
+local d = frame()
+instances[1].mount()
+check(d.widget == "ActionDescriptor" and parts(d).Selector ~= nil, "layer: descriptor with a selector")
+check(parts(d).EdgeRenderable == nil, "layer: nothing drawn without waypoints")
+check(string.find(details(d), "Click", 1, true) ~= nil, "layer: hint in the tooltip")
+
+local function mouse(kind, button, x, y)
+	return parts(frame()).Selector.onProcessMouseEvent({ type = kind, button = button, x = x or 0, y = y or 0 })
+end
+-- The ground under the cursor (height 100) when the mouse points at a place in the world.
+local function aim(x, y, z)
+	local e = world.eye
+	local k = (100 - e.z) / (z - e.z)
+	return { x = e.x + (x - e.x) * k, y = e.y + (y - e.y) * k, z = 100 }
+end
+local function click(x, y)
+	world.cursor = { x = x, y = y, z = 100 }
+	check(mouse(T.Pressed, 0) == true, "mouse: press is consumed")
+	check(mouse(T.Released, 0) == true, "mouse: release is consumed")
+end
+
+-- an existing track that ends at (0, 0), running east
+world.nodes[50] = { position = { x = 0, y = 0, z = 100 } }
+world.nodes[49] = { position = { x = -100, y = 0, z = 100 } }
+world.edges[60] = { roadType = 1, node0 = 49, node1 = 50, objects = {}, tangent0 = { x = 100, y = 0, z = 0 }, tangent1 = { x = 100, y = 0, z = 0 } }
+
+-- dock hints: the track node near the cursor gets a ring before any waypoint is set
+world.cursor = { x = 4, y = 3, z = 100 }
+local t1 = os.clock()
+while os.clock() - t1 < 0.15 do end
+frame()
+d = frame()
+check(parts(d).EdgeRenderable ~= nil and #parts(d).EdgeRenderable.edges == 2, "hints: a ring on the track node and one where the cursor would dock")
+
+click(3, 2)        -- docks to node 50
+click(400, 0)
+click(500, 0)
+click(900, 60)
+d = frame()
+check(#parts(d).EdgeRenderable.edges > 20, "layer: preview drawn")
+check(string.find(details(d), "4 waypoints", 1, true) ~= nil, "tooltip: counts the waypoints")
+
+-- select waypoint 2 by a press on it, raise it 8 times, same for waypoint 3
+click(400, 0)
+for _ = 1, 8 do byKey.tpp_raise.onChangeFn(1) end
+click(500, 0)
+for _ = 1, 9 do byKey.tpp_raise.onChangeFn(1) end
+byKey.tpp_lower.onChangeFn(1)
+d = frame()
+local text = details(d)
+check(string.find(text, "Waypoint 3: +8 m", 1, true) ~= nil, "height: waypoint 3 is 8 m up, each press counted once (" .. text .. ")")
+check(string.find(text, "Bridge", 1, true) ~= nil, "tooltip: bridge length shown")
+
+-- drag waypoint 4
+world.cursor = { x = 900, y = 60, z = 100 }
+mouse(T.Pressed, 0)
+world.cursor = { x = 900, y = 0, z = 100 }
+frame()
+mouse(T.Released, 0)
+
+-- insert a waypoint on the curve between 3 and 4, then remove it with a right click
+click(700, 0)
+check(string.find(details(frame()), "5 waypoints", 1, true) ~= nil, "insert: a press on the curve adds a waypoint")
+mouse(T.PressedOutside, 2, 10, 10)
+check(mouse(T.Clicked, 2, 11, 10) == true, "right click: consumed")
+mouse(T.Released, 2, 11, 10)
+check(string.find(details(frame()), "4 waypoints", 1, true) ~= nil, "right click: removes one waypoint, once")
+mouse(T.PressedOutside, 2, 10, 10)
+mouse(T.Clicked, 2, 200, 10)
+check(string.find(details(frame()), "4 waypoints", 1, true) ~= nil, "right drag: keeps the waypoints")
+
+-- the game's preview: tracks drawn by the game, its cost and what is in the way
+frame()
+d = frame()
+local viewer = parts(d).ProposalViewer
+check(viewer ~= nil and #viewer.simpleProposal.streetProposal.edgesToAdd >= 20 and viewer.entityForRefundableContext == 7, "preview: the proposal goes to the game's viewer")
+viewer.onCreateProposalData({ costs = 1234, errorState = { messages = { "Kollision" } }, collisionInfo = { collisionEntities = { { entity = 77 }, { entity = -3 } } } })
+d = frame()
+check(parts(d).ProposalViewer.proposalId == viewer.proposalId, "preview: the same path keeps its preview")
+check(parts(d).ActionTooltip.param.cost == 1234 and parts(d).ActionTooltip.param.message.bad == true, "preview: cost and problem reach the tooltip")
+check(string.find(details(d), "Cannot be built: Kollision", 1, true) ~= nil, "preview: the game's reason is shown")
+local shown = parts(d).ActionTooltip.param.message.message
+check(string.match(shown, "^%d+ m | steepest %d+%.%d %% | %d+ to %d+ km/h\nCannot be built: Kollision$") ~= nil, "tooltip: one line for the path, one for what the game refuses (" .. shown .. ")")
+check(#d.highlightedEntities == 1 and d.highlightedEntities[1] == 77, "preview: what is in the way is highlighted")
+check(byKey.tpp_preview == nil, "preview: there is no choice to switch the tracks off")
+
+-- build
+byKey.tpp_build.onChangeFn(1)
+check(#world.sent == 1, "build: one command for the whole track (" .. #world.sent .. ")")
+local cmd = world.sent[1].cmd
+local sp = cmd.proposal.streetProposal
+check(cmd.ignoreErrors == false and cmd.playerInitiated == true and cmd.context.player == 7, "build: not forced, by the player")
+check(#sp.edgesToAdd >= 20, "build: edges " .. #sp.edgesToAdd)
+check(#sp.nodesToAdd == #sp.edgesToAdd, "build: one new node per edge, the first node is the existing one")
+local ids, bridges, grounds = {}, 0, 0
+for _, n in ipairs(sp.nodesToAdd) do
+	check(n.entity < -#sp.edgesToAdd and not ids[n.entity], "build: node ids below the edge ids, unique")
+	ids[n.entity] = n.comp.position
+end
+ids[50] = world.nodes[50].position
+check(sp.edgesToAdd[1].comp.node0 == 50, "build: starts at the existing node")
+check(near(sp.edgesToAdd[1].comp.tangent0.y, 0, 1e-9) and sp.edgesToAdd[1].comp.tangent0.x > 0, "build: leaves the existing track straight on")
+local prevNode = 50
+for i, e in ipairs(sp.edgesToAdd) do
+	local c = e.comp
+	check(e.entity == -i and e.type == 1, "edge " .. i .. ": id and track type")
+	check(c.node0 == prevNode and ids[c.node1] ~= nil, "edge " .. i .. ": chained")
+	prevNode = c.node1
+	local p0, p1 = ids[c.node0], ids[c.node1]
+	check(near(c.position0.x, p0.x) and near(c.position0.z, p0.z) and near(c.position1.x, p1.x) and near(c.position1.z, p1.z), "edge " .. i .. ": positions are those of its nodes")
+	local chord = math.sqrt((p1.x - p0.x) ^ 2 + (p1.y - p0.y) ^ 2)
+	local tl = math.sqrt(c.tangent0.x ^ 2 + c.tangent0.y ^ 2)
+	check(tl >= chord - 1e-6 and tl < chord * 1.1, "edge " .. i .. ": tangent length is the edge length")
+	check(c.roadType == 1 and c.roadTemplate == "::/infrastructure/track/standard/standard_catenary.street_template" and c.roadStyle == "style2" and c.distance == 5, "edge " .. i .. ": track template with catenary")
+	check(e.playerOwned.player == 7, "edge " .. i .. ": owned by the player")
+	if c.type == 1 then
+		bridges = bridges + 1
+		check(c.typeIndex == 1, "edge " .. i .. ": stone bridge")
+	else
+		grounds = grounds + 1
+		check(c.type == 0 and c.typeIndex == -1, "edge " .. i .. ": ground")
+	end
+end
+check(bridges >= 4 and grounds >= 4, "build: bridge over the top, ground at both ends (" .. bridges .. "/" .. grounds .. ")")
+check(near(ids[prevNode].x, 900, 1e-6) and near(ids[prevNode].z, 100, 1e-6), "build: ends at the last waypoint on the ground")
+
+byKey.tpp_build.onChangeFn(1)
+check(#world.sent == 1, "build: no second command while one is under way")
+
+-- refusal keeps the path, success clears it
+world.sent[1].callback({ resultProposalData = { errorState = { messages = { "Collision" }, warnings = {} } } }, false)
+text = details(frame())
+check(string.find(text, "Not built: Collision", 1, true) ~= nil and string.find(text, "4 waypoints", 1, true) ~= nil, "refusal: reason shown, path kept (" .. text .. ")")
+world.year = 1900   -- before catenary
+byKey.tpp_build.onChangeFn(1)
+check(#world.sent == 2 and world.sent[2].cmd.proposal.streetProposal.edgesToAdd[1].comp.roadTemplate == "::/infrastructure/track/standard/standard.street_template", "year: no catenary before it exists")
+world.sent[2].callback({}, true)
+text = details(frame())
+check(string.find(text, "Built: ", 1, true) ~= nil and string.find(text, "Click", 1, true) ~= nil, "success: path cleared (" .. text .. ")")
+
+-- Esc is left to the construction menu
+check(frame().onBack == nil, "back: the tool takes no back action")
+
+-- a toolbar change reaches the plan
+click(0, 300); click(400, 300)
+click(400, 300)
+for _ = 1, 3 do byKey.tpp_raise.onChangeFn(1) end
+check(string.find(details(frame()), "Bridge", 1, true) == nil, "threshold: 3 m is no bridge at 4 m")
+check(byKey.tpp_bridge_from == nil, "threshold: no longer a choice")
+for _ = 1, 3 do byKey.tpp_raise.onChangeFn(1) end
+check(string.find(details(frame()), "Bridge", 1, true) ~= nil, "threshold: 6 m is a bridge")
+byKey.tpp_slope.onChangeFn(100)
+check(string.find(details(frame()), "limit 1.0 %", 1, true) ~= nil, "slope limit: slider number is taken")
+byKey.tpp_bridge.onChangeFn(-1)
+check(string.find(details(frame()), "Bridge", 1, true) == nil, "no bridge chosen: the raised part stays a dam")
+byKey.tpp_bridge.onChangeFn(1)
+world.year = 1900
+byKey.tpp_track.onChangeFn(3)
+check(string.find(details(frame()), "Built as Standard track", 1, true) ~= nil, "track type: the tooltip names the type that the year allows")
+byKey.tpp_track.onChangeFn(2)
+
+-- a path that starts in the middle of a track: the track is split at the dock
+byKey.tpp_clear.onChangeFn(1)
+world.nodes[70] = { position = { x = 0, y = 600, z = 100 } }
+world.nodes[71] = { position = { x = 400, y = 600, z = 104 } }
+world.edges[61] = { roadType = 1, node0 = 70, node1 = 71, objects = {}, typeIndex = -1, tangent0 = { x = 400, y = 0, z = 4 }, tangent1 = { x = 400, y = 0, z = 4 } }
+click(100, 604)
+click(300, 800)
+d = frame()
+check(string.find(details(d), "docked", 1, true) == nil, "dock on a track: the last waypoint is free")
+click(100, 600)
+check(string.find(details(frame()), "Waypoint 1: docked", 1, true) ~= nil, "dock on a track: the first waypoint sits on the track")
+local before = #world.sent
+byKey.tpp_build.onChangeFn(1)
+check(#world.sent == before + 1, "dock on a track: build sent")
+local sp2 = world.sent[#world.sent].cmd.proposal.streetProposal
+check(sp2.edgesToRemove ~= nil and #sp2.edgesToRemove == 1 and sp2.edgesToRemove[1] == 61, "split: the old track is removed")
+local n = #sp2.edgesToAdd
+local h1, h2 = sp2.edgesToAdd[n - 1], sp2.edgesToAdd[n]
+local first = sp2.edgesToAdd[1]
+check(h1.comp.node0 == 70 and h2.comp.node1 == 71 and h1.comp.node1 == h2.comp.node0 and h1.comp.node1 == first.comp.node0, "split: both halves and the path meet in one new node")
+check(h1.entity == -(n - 1) and h2.entity == -n and first.comp.node0 < -n, "split: ids of the halves follow the path's, the node ids come after")
+check(near(h1.comp.position1.x, 100, 1e-3) and near(h1.comp.position1.y, 600, 1e-6) and near(h1.comp.position1.z, 101, 1e-3), "split: the dock is on the track, at its height")
+check(near(h1.comp.tangent0.x, 100, 1e-3) and near(h2.comp.tangent1.x, 300, 1e-3) and near(h1.comp.tangent1.z, 1, 1e-3), "split: tangents scaled to the halves")
+check(h1.playerOwned.player == 9 and h1.comp.roadType == 1 and h1.type == 1, "split: the halves keep the old track's owner and kind")
+check(near(first.comp.tangent0.y, 0, 1e-6) and near(first.comp.tangent0.z / first.comp.tangent0.x, 0.01, 1e-6), "split: the path leaves along the track, with its slope")
+local found = false
+for _, node in ipairs(sp2.nodesToAdd) do
+	if node.entity == first.comp.node0 then found = near(node.comp.position.x, 100, 1e-3) and near(node.comp.position.z, 101, 1e-3) end
+end
+check(found, "split: the new node is at the dock")
+world.sent[#world.sent].callback({}, true)
+world.edges[61].objects = { { 5, 1 } }
+click(100, 604)
+check(string.find(details(frame()), "docked", 1, true) == nil, "dock on a track: not on a track with a signal")
+
+-- height at the waypoint: the handle above the selected waypoint is dragged up
+byKey.tpp_clear.onChangeFn(1)
+world.edges[61].objects = {}
+local function tip() return details(frame()) end
+click(0, 1000); click(400, 1000)
+check(string.find(tip(), "Waypoint 2: 0 m", 1, true) ~= nil, "height: a new waypoint is on the ground")
+world.cursor = aim(400, 1000, 115)   -- the handle floats 15 m above the waypoint
+check(mouse(T.Pressed, 0) == true, "handle: press is consumed")
+world.cursor = aim(400, 1000, 123.2)
+frame()
+check(string.find(tip(), "2 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 2: +8 m", 1, true) ~= nil, "handle: dragged 8 m up it stays under the cursor, in half-metre steps, no waypoint added (" .. tip() .. ")")
+world.cursor = aim(400, 1000, 115.4)
+frame()
+check(string.find(tip(), "Waypoint 2: 0 m", 1, true) ~= nil, "handle: near the ground it catches the ground")
+world.cursor = aim(400, 1000, 121.6)
+frame()
+mouse(T.Released, 0)
+check(string.find(tip(), "Waypoint 2: +6.5 m", 1, true) ~= nil, "handle: released at 6.5 m")
+-- the next waypoint continues at that height, though the ground is elsewhere
+click(800, 1000)
+check(string.find(tip(), "Waypoint 3: +6.5 m", 1, true) ~= nil, "inherit: the next waypoint keeps the height of the one before (" .. tip() .. ")")
+byKey.tpp_ground.onChangeFn(1)
+check(string.find(tip(), "Waypoint 3: 0 m", 1, true) ~= nil, "to ground: back on the ground")
+-- a raised waypoint is taken where it shows on the screen, and dragged without a jump
+world.cursor = aim(400, 1000, 106.5)   -- the ring of waypoint 2 is 6.5 m above its ground spot
+mouse(T.Pressed, 0)
+world.cursor = { x = world.cursor.x + 20, y = world.cursor.y, z = 100 }
+frame()
+mouse(T.Released, 0)
+check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 2: +6.5 m", 1, true) ~= nil, "pick: the raised waypoint is taken at its ring")
+byKey.tpp_build.onChangeFn(1)
+local sp3 = world.sent[#world.sent].cmd.proposal.streetProposal
+local moved = false
+for _, nd in ipairs(sp3.nodesToAdd) do
+	if near(nd.comp.position.x, 420, 1e-6) and near(nd.comp.position.y, 1000, 1e-6) and near(nd.comp.position.z, 106.5, 1e-6) then moved = true end
+end
+check(moved, "pick: dragged 20 m east, it keeps its place relative to the cursor and its height")
+world.sent[#world.sent].callback({}, true)
+
+-- a marked bridge: between two marked waypoints, over the track it crosses
+world.nodes[80] = { position = { x = 300, y = 1900, z = 101 } }
+world.nodes[81] = { position = { x = 300, y = 2100, z = 101 } }
+world.edges[62] = { roadType = 1, type = 0, node0 = 80, node1 = 81, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
+click(0, 2000); click(600, 2000); click(900, 2000)
+click(0, 2000)
+-- the bridge button floats left above the selected waypoint: 15 m up, 14.4 m to the left
+world.cursor = aim(-14.4, 2000, 115)
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Bridge open", 1, true) ~= nil and string.find(tip(), "starts or ends a bridge", 1, true) ~= nil, "mark: the button at the waypoint marks it, an open bridge runs to the end of the path (" .. tip() .. ")")
+world.cursor = aim(14.4, 2000, 115)
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "starts or ends a tunnel", 1, true) ~= nil, "mark: the right button makes it a tunnel")
+byKey.tpp_mark_bridge.onChangeFn(1)
+click(600, 2000)
+byKey.tpp_mark_bridge.onChangeFn(1)
+local text3 = tip()
+check(string.find(text3, "Bridge open", 1, true) == nil and string.find(text3, "Crossings: 1", 1, true) ~= nil, "mark: the second mark ends the bridge (" .. text3 .. ")")
+check(string.find(text3, "Speed 90 to 100 km/h", 1, true) ~= nil, "speed: the stone bridge allows 90, the track 100 (" .. text3 .. ")")
+-- a height set at one end of the bridge goes for the whole bridge
+world.cursor = aim(600, 2000, 113 + 15)
+mouse(T.Pressed, 0)
+world.cursor = aim(600, 2000, 113 + 15 + 7)
+frame()
+mouse(T.Released, 0)
+local raised = tip()
+check(string.find(raised, "Waypoint 2: +20 m", 1, true) ~= nil and string.find(raised, "each cleared", 1, true) ~= nil, "bridge height: the end is dragged to +20 (" .. raised .. ")")
+click(0, 2000)
+check(string.find(tip(), "Waypoint 1: +20 m", 1, true) ~= nil, "bridge height: the other end follows, the bridge stays level (" .. tip() .. ")")
+click(600, 2000)
+for _ = 1, 15 do byKey.tpp_lower.onChangeFn(1) end
+check(string.find(tip(), "Waypoint 2: +5 m", 1, true) ~= nil and string.find(tip(), "8.0 m are missing", 1, true) ~= nil, "bridge height: set too low, 8 m are missing (" .. tip() .. ")")
+-- the reset button floats right of the tunnel button: back to the level found from the crossing
+world.cursor = aim(600 + 28.8, 2000, 105 + 15)
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 2: +13 m", 1, true) ~= nil, "reset at the waypoint: its own height is given up (" .. tip() .. ")")
+byKey.tpp_build.onChangeFn(1)
+local sp4 = world.sent[#world.sent].cmd.proposal.streetProposal
+local over, bridgeEdges = nil, 0
+for _, nd in ipairs(sp4.nodesToAdd) do
+	if math.abs(nd.comp.position.x - 300) < 25 then over = nd.comp.position.z end
+end
+for _, e in ipairs(sp4.edgesToAdd) do if e.comp.type == 1 then bridgeEdges = bridgeEdges + 1 end end
+check(over ~= nil and near(over, 113, 1e-6), "mark: the bridge is 12 m above the crossed track (" .. tostring(over) .. ")")
+local startZ, endZ, lastZ
+for _, nd in ipairs(sp4.nodesToAdd) do
+	local q = nd.comp.position
+	if near(q.x, 0, 1e-6) then startZ = q.z end
+	if near(q.x, 600, 1e-6) then endZ = q.z end
+	if near(q.x, 900, 1e-6) then lastZ = q.z end
+end
+check(startZ ~= nil and near(startZ, 113, 1e-6) and near(endZ, 113, 1e-6) and near(lastZ, 100, 1e-6), "mark: both marked waypoints are on the bridge's level, the ramp comes after")
+check(string.find(text3, "Waypoint 2: +13 m", 1, true) ~= nil, "mark: the label of a marked waypoint shows the level (" .. text3 .. ")")
+check(bridgeEdges >= 15 and sp4.edgesToAdd[15].comp.type == 1 and sp4.edgesToAdd[#sp4.edgesToAdd].comp.type == 0, "mark: bridge between the marks and down the ramp while it is high, ground at its foot (" .. bridgeEdges .. " of " .. #sp4.edgesToAdd .. ")")
+world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+byKey.tpp_mark_bridge.onChangeFn(1)
+check(string.find(tip(), "Bridge open", 1, true) ~= nil, "mark: pressed again, the mark is gone and the other one is open")
+
+-- a flat camera: a waypoint far along the view is still taken where it shows, and no new one is made
+byKey.tpp_clear.onChangeFn(1)
+world.eye = { x = 0, y = 2900, z = 160 }   -- 60 m above the ground, looking north
+click(0, 3200); click(40, 3600); click(0, 4000)
+world.cursor = aim(46, 3600, 100)   -- 6 m beside waypoint 2: on its ring
+local ground = world.cursor
+check(math.abs(ground.x - 46) < 1e-6, "flat camera: the cursor is beside the waypoint")
+world.cursor = { x = 43, y = 3640, z = 100 }   -- 40 m behind it on the map, a few pixels above it on the screen
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 2:", 1, true) ~= nil, "flat camera: a press just above the ring takes the waypoint (" .. tip() .. ")")
+world.cursor = { x = 200, y = 3300, z = 100 }
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "flat camera: a press away from every waypoint still adds one")
+world.eye = { x = 0, y = -1500, z = 1500 }
+-- looking straight down: the handle is dragged along the screen
+byKey.tpp_clear.onChangeFn(1)
+click(0, 5000); click(400, 5000)
+world.eye = { x = 400, y = 5000, z = 700 }
+world.cursor = { x = 400, y = 5015, z = 100 }   -- the handle sits 2.5 marker radii up the screen from its waypoint
+mouse(T.Pressed, 0)
+world.cursor = { x = 400, y = 5020, z = 100 }
+frame()
+mouse(T.Released, 0)
+check(string.find(tip(), "2 waypoints", 1, true) ~= nil and string.find(tip(), "Waypoint 2: +5 m", 1, true) ~= nil, "top view: the handle moved 5 m up the screen raises 5 m (" .. tip() .. ")")
+world.eye = { x = 0, y = -1500, z = 1500 }
+
+-- the path is built and dropped at its last waypoint
+byKey.tpp_clear.onChangeFn(1)
+world.eye = { x = 200, y = 6400, z = 400 }
+click(0, 7000); click(400, 7000)
+-- the buttons lie 19.2 m from the last waypoint toward the camera: the tick 9.6 m to the left, the cross to the right
+local function pathButton(px, py, side)
+	local fx, fy = px - world.eye.x, py - world.eye.y
+	local l = math.sqrt(fx * fx + fy * fy)
+	fx, fy = fx / l, fy / l
+	return { x = px - fx * 19.2 + fy * 9.6 * side, y = py - fy * 19.2 - fx * 9.6 * side, z = 100 }
+end
+world.cursor = pathButton(400, 7000, 1)
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(tip(), "Click", 1, true) ~= nil, "cross at the last waypoint: the path is dropped (" .. tip() .. ")")
+click(0, 7000); click(400, 7000)
+local sentBefore = #world.sent
+world.cursor = pathButton(400, 7000, -1)
+mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(#world.sent == sentBefore + 1 and string.find(tip(), "2 waypoints", 1, true) ~= nil, "tick at the last waypoint: the path is sent to be built, no waypoint added")
+world.sent[#world.sent].callback({}, true)
+-- a curve: the speed comes from its tightest spot
+world.eye = { x = 200, y = 7400, z = 400 }
+click(0, 8000); click(300, 8000); click(450, 8150)
+local curveTip = tip()
+local slow = tonumber(string.match(curveTip, "Speed (%d+) to"))
+check(slow ~= nil and slow < 90 and string.find(curveTip, "Tightest curve", 1, true) ~= nil, "speed: a curve is slower than the straight (" .. curveTip .. ")")
+world.eye = { x = 0, y = -1500, z = 1500 }
+
+for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
+check(#printed >= 4, "log: build lines written")
+realPrint(string.format("%d checks, %d failures", checks, failures))
+
+-- A scene for a picture of the overlay (tests/render.py): only when the runner asks for it.
+if rawget(_G, "SCENE") then
+	byKey.tpp_clear.onChangeFn(1)
+	world.year = 1950
+	world.eye = SCENE.eye
+	click(0, 9000); click(150, 9030); click(330, 9000); click(480, 9040)
+	click(150, 9030)
+	for _ = 1, 9 do byKey.tpp_raise.onChangeFn(1) end
+	byKey.tpp_mark_bridge.onChangeFn(1)
+	click(330, 9000)
+	byKey.tpp_mark_bridge.onChangeFn(1)
+	click(150, 9030)
+	world.cursor = nil
+	frame()
+	local out = {}
+	for _, e in ipairs(parts(frame()).EdgeRenderable.edges) do
+		local g = e.geometry
+		local c = e.colors[1]
+		if g.straight then
+			out[#out + 1] = { "L", g.straight.pos[1].x, g.straight.pos[1].y, g.height.x, g.straight.pos[2].x, g.straight.pos[2].y, g.height.y, e.width, c.x, c.y, c.z, c.w }
+		else
+			out[#out + 1] = { "A", g.arc.center.x, g.arc.center.y, g.height.x, g.arc.radius, 0, 0, e.width, c.x, c.y, c.z, c.w }
+		end
+	end
+	rawset(_G, "SCENE_OUT", out)
+end
+-- Underground view: the toolbar switch adds the game's layer with the underground mode on.
+do
+	check(byKey.undergroundMode ~= nil and byKey.undergroundMode.defaultIndex == 2, "underground: the switch is in the toolbar, off at first")
+	check(parts(frame()).LayerConfig == nil, "underground: no layer while it is off")
+	byKey.undergroundMode.onChangeFn(1)
+	local layer = parts(frame()).LayerConfig
+	check(layer ~= nil and layer.config.undergroundMode == true, "underground: on, the layer shows what is under the ground")
+	byKey.undergroundMode.onChangeFn(2)
+	check(parts(frame()).LayerConfig == nil, "underground: off again")
+end
+-- The log: with the mod setting off, planning and a refused build write nothing.
+do
+	local lines, realPrint = 0, print
+	world.logSetting = 1
+	print = function(...) lines = lines + 1 end
+	byKey.tpp_clear.onChangeFn(1)
+	byKey.tpp_build.onChangeFn(1)
+	frame()
+	click(0, 7000); click(300, 7000)
+	frame()
+	print = realPrint
+	world.logSetting = 2
+	check(lines == 0, "log: nothing is written while the debug setting is off (" .. lines .. " lines)")
+	byKey.tpp_clear.onChangeFn(1)
+end
+return failures

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.tga binary
+# Written by the game with its own line ending
+better_track_planner/_metadata/mod.io_fileid.txt -text

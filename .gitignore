@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+
+# Build and check output
+/out/
+*.zip
+
+# Copy of the staging folder that tools/link-staging.bat set aside
+/.staging-backup/
+
+# Editors
+.idea/
+.vscode/

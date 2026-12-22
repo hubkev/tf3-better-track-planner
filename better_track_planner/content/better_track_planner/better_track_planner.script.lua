@@ -1,0 +1,2089 @@
+-- Better Track Planner: plan a track with waypoints, see it and its slope, build it in one step.
+--
+-- Wiring: better_track_planner.res.lua -> getDefinition below -> ACTION_CUSTOM with the recipe
+-- TrackPathPlannerAction. The construction menu mounts the recipe while the entry is shown, and the
+-- recipe hands the world layer (mouse, preview, tooltip) to param.setActionFn.
+-- getDefinition may run in another Lua state than the recipe, so the toolbar reaches the recipe
+-- through api.gui.fireReactEvent -> react.onEvent, and through getCurrentParams() on activation.
+--
+-- The path lives in the locals of this file, not in a recipe instance: the menu can mount several
+-- instances of the recipe, and all of them work on the same path.
+--
+-- Plain Lua 5.1 syntax. The file creates no global variable besides data().
+-- The game calls data() after it ran the file. The file also returns the same table, for a loader
+-- that takes the result of the file instead.
+local exports = nil
+
+local function make()
+	local MOD = "better_track_planner"
+	local TAG = "[BetterTrackPlanner] "
+	local RECIPE = "TrackPathPlannerAction"
+
+	local function optional(path)
+		local ok, module = pcall(ug_require, path)
+		if ok then return module end
+		return nil
+	end
+
+	local react = ug_require("::/gui/main/react.lua")
+	local builtin = ug_require("::/gui/main/builtin.lua")
+	local geo = ug_require(MOD .. "::/better_track_planner/tp_geometry.lua")
+	local glyphs = ug_require(MOD .. "::/better_track_planner/tp_glyphs.lua")
+	local constructionUi = optional("::/gui/construction/construction_react_util.tl")
+	-- The game's own list of bridges and tunnels for the menu (icons, names, year, speed).
+	local menuCategoryUtil = optional("::/gui/main/menu_category_util.tl")
+
+	-- The log (stdout.txt of the game). A failure inside the mod is always written, each one once.
+	-- Everything else is written only while the mod setting "Debug log" is on.
+	local LOG_KEY, LOG_ON = "btp_log", 2   -- mod.json param; settings reach scripts as 1-based indices
+	local warned = {}
+
+	-- Read on every use: it is only asked when there is a line to write, which is rare.
+	local function debugOn()
+		local ok, on = pcall(function()
+			local mine = api.engine.config.getModParams()[MOD]
+			return mine ~= nil and mine[LOG_KEY] == LOG_ON
+		end)
+		return ok and on == true
+	end
+
+	local function warn(text)
+		text = tostring(text)
+		if warned[text] then return end
+		warned[text] = true
+		pcall(print, TAG .. text)
+	end
+
+	local function say(text)
+		if debugOn() then pcall(print, TAG .. tostring(text)) end
+	end
+
+	-- The game's translation of a text (strings.json), or the text itself.
+	local function tr(text)
+		local ok, out = pcall(function() return _(text) end)
+		if ok and type(out) == "string" and out ~= "" then return out end
+		return text
+	end
+
+	-- Events from the toolbar to the recipe.
+	local EV_PARAM = "TrackPathPlanner.param"
+	local EV_BUILD = "TrackPathPlanner.build"
+	local EV_UNDO = "TrackPathPlanner.undo"
+	local EV_CLEAR = "TrackPathPlanner.clear"
+	local EV_HEIGHT = "TrackPathPlanner.height"
+	local EV_GROUND = "TrackPathPlanner.ground"
+	local EV_MARK = "TrackPathPlanner.mark"
+
+	-- Toolbar keys.
+	local KEY_TRACK = "tpp_track"
+	local KEY_CATENARY = "tpp_catenary"
+	local KEY_SLOPE = "tpp_slope"
+	local KEY_BRIDGE = "tpp_bridge"
+	local KEY_TUNNEL = "tpp_tunnel"
+	local KEY_UNDERGROUND = "undergroundMode"   -- the game's own key: its hotkey for the view finds it
+	local undergroundLayer
+	local GROUP_ACTIONS = "tpp-actions"
+	local GROUP_HEIGHT = "tpp-height"
+	local GROUP_MARK = "tpp-mark"
+
+	local TRACK_TYPES = { "simple", "standard", "high_speed" }
+	local TRACK_LABELS = { "Simple track", "Standard track", "High-speed track" }
+	-- Slider numbers are the slope limit in 1/100 %: 250 is 2.5 %. No number is as small as an index.
+	local SLOPES = { 100, 150, 200, 250, 300, 350, 400, 500, 600 }
+	local SLOPE_DEFAULT = 4
+	-- Outside the marked bridges and tunnels: a part of the track this far above the ground is a bridge,
+	-- this far below it a tunnel, metres. That is for ramps and for waypoints raised by hand.
+	local BRIDGE_FROM = 4
+	-- A tunnel needs ground above it: the game's own track tool starts its tunnels 9 m down. Less deep,
+	-- the track runs in a cutting, also inside a marked tunnel.
+	local TUNNEL_FROM = 9
+
+	local EDGE_LENGTH = 40      -- target length of one track edge, metres
+	local SNAP_MIN = 8          -- smallest reach of docking, metres; it grows with the camera height
+	local SPLIT_MIN = 6         -- a dock on a track keeps this distance to the ends of that track, metres
+	local HINT_MAX = 40         -- most dock hints drawn at once
+	local HEIGHT_STEP = 1       -- metres per press of the height buttons
+	local HEIGHT_GRID = 0.5     -- a height dragged at the waypoint moves in these steps, metres
+	local GROUND_CATCH = 0.75   -- a height dragged this close to the ground is the ground again, metres
+	-- The game's own track tool takes 12 m as the least height of a bridge over a track.
+	local CLEAR_BRIDGE = 12     -- a marked bridge passes this far above what it crosses, metres
+	local CLEAR_TUNNEL = 12     -- a marked tunnel passes this far below what it crosses, metres
+	local SPEED_COEFFS = { 0.85, 30, 0.6 }   -- curve speed of the game's tracks, where the template tells none
+	-- What is under the mouse is found by the angle, seen from the camera, between the mouse and the
+	-- thing: that is its distance on the screen, at every camera angle. A waypoint ring is 0.02 wide.
+	local PICK_ANGLE = 0.03     -- a press this close to a waypoint takes it, radians
+	local LINE_ANGLE = 0.012    -- a press this close to the curve puts a waypoint on it, radians
+	local HANDLE_LIFT = 2.5     -- the height handle floats this many marker radii above its waypoint
+	local CLICK_MAX_PX = 6      -- a right click that moved further is a camera drag
+	local BUILD_TIMEOUT = 20    -- seconds without an answer of the game
+	local PREVIEW_PACE = 0.25   -- seconds between two track previews while a waypoint is dragged
+	local HINT_PACE = 0.12      -- seconds between two looks for dock hints
+	local SEGMENT_TRACK = 1     -- SegmentAndEntity.type of a track (0 is a street)
+
+	-- ---------------------------------------------------------------- shared state
+
+	local S = {
+		-- { x, y (as placed), z (fixed height, nil: on the ground), mark ("bridge" | "tunnel": a bridge or
+		-- tunnel starts or ends here), snap (dock), ex, ey, ez (in effect) }
+		points = {},
+		selected = nil,   -- index into points
+		dragging = false,
+		-- { mode = "move", ox, oy } or { mode = "height", offset } or, looking straight down,
+		-- { mode = "height", flat = true, x, y, fx, fy, startZ }
+		drag = nil,
+		version = 0,      -- goes up with every change of the path or of a setting
+		draw = 0,         -- goes up with every change that the world layer must draw
+		params = {},      -- toolbar values by key
+		status = nil,     -- last message of a build
+		busy = false,     -- a build command is under way
+		busySince = 0,
+		layerUp = false,
+		seen = {},        -- last event number by event name
+		rmb = nil,        -- screen position of the right button press
+		lastRemove = -1,
+		plan = nil, planVersion = -1,
+		preview = nil,    -- { proposal, id }: what the game draws as tracks
+		previewVersion = -1, previewAt = -1, previewSerial = 0,
+		info = nil,       -- what the game says of the preview: { id, costs, messages, entities }
+		infoKey = nil,
+		hints = {},       -- track nodes near the cursor
+		hover = nil,      -- the dock under the cursor
+		hintKey = "", hintAt = -1,
+	}
+
+	local function redraw()
+		S.draw = S.draw + 1
+	end
+
+	local function bump()
+		S.version = S.version + 1
+		redraw()
+	end
+
+	local function setStatus(text)
+		S.status = text
+		if text ~= nil then say(text) end
+		redraw()
+	end
+
+	-- ---------------------------------------------------------------- game reads
+
+	local function vec2(x, y)
+		return api.type.Vec2f.new(x, y)
+	end
+
+	local function vec3(x, y, z)
+		return api.type.Vec3f.new(x, y, z)
+	end
+
+	local function plain(v)
+		return { x = v.x, y = v.y, z = v.z }
+	end
+
+	local function terrainZ(x, y)
+		local ok, h = pcall(function() return api.engine.terrain.getHeightAt(vec2(x, y)) end)
+		if ok and type(h) == "number" then return h end
+		return 0
+	end
+
+	local function cursor()
+		local ok, pos = pcall(function()
+			if not api.gui.mouse.hasTerrainPosition() then return nil end
+			local p = api.gui.mouse.getTerrainPosition()
+			return { x = p.x, y = p.y, z = p.z }
+		end)
+		if ok then return pos end
+		return nil
+	end
+
+	-- Size of the waypoint markers and of the click target, in metres: larger when the camera is far away.
+	local function markerRadius()
+		local ok, h = pcall(function() return api.gui.camera.getHeightAboveTerrain() end)
+		if not ok or type(h) ~= "number" then return 6 end
+		local r = h * 0.02
+		if r < 4 then r = 4 elseif r > 40 then r = 40 end
+		return r
+	end
+
+	local function snapRadius()
+		return math.max(SNAP_MIN, markerRadius() * 1.5)
+	end
+
+	-- The line of sight through the mouse: from the camera through the ground under the cursor.
+	-- { ox, oy, oz (camera), dx, dy, dz (unit direction) }; nil when the game does not tell the camera.
+	local function mouseRay(pos)
+		pos = pos or cursor()
+		if pos == nil then return nil end
+		local ok, ray = pcall(function()
+			local eye = api.gui.camera.getEye()
+			local dx, dy, dz = pos.x - eye.x, pos.y - eye.y, pos.z - eye.z
+			local l = math.sqrt(dx * dx + dy * dy + dz * dz)
+			if l < 1e-3 then return nil end
+			return { ox = eye.x, oy = eye.y, oz = eye.z, dx = dx / l, dy = dy / l, dz = dz / l }
+		end)
+		if ok then return ray end
+		return nil
+	end
+
+	-- The angle between the line of sight and a place, seen from the camera; nil behind the camera.
+	local function rayAngle(ray, x, y, z)
+		local vx, vy, vz = x - ray.ox, y - ray.oy, z - ray.oz
+		local t = vx * ray.dx + vy * ray.dy + vz * ray.dz
+		if t <= 1e-3 then return nil end
+		local px, py, pz = vx - ray.dx * t, vy - ray.dy * t, vz - ray.dz * t
+		return math.sqrt(px * px + py * py + pz * pz) / t
+	end
+
+	-- The smallest angle between the line of sight and the straight piece from a to b ({ x, y, z }),
+	-- and where on the piece that is (0 at a, 1 at b); nil behind the camera.
+	local function raySegment(ray, a, b)
+		local ex, ey, ez = b.x - a.x, b.y - a.y, b.z - a.z
+		local rx, ry, rz = ray.ox - a.x, ray.oy - a.y, ray.oz - a.z
+		local bb = ray.dx * ex + ray.dy * ey + ray.dz * ez
+		local c = ex * ex + ey * ey + ez * ez
+		local d = ray.dx * rx + ray.dy * ry + ray.dz * rz
+		local e = ex * rx + ey * ry + ez * rz
+		local denom = c - bb * bb
+		local u = denom > 1e-9 and (e - bb * d) / denom or 0
+		if u < 0 then u = 0 elseif u > 1 then u = 1 end
+		local angle = rayAngle(ray, a.x + ex * u, a.y + ey * u, a.z + ez * u)
+		return angle, u
+	end
+
+	-- The height at which the line of sight passes the upright line through (x, y); nil when looking
+	-- straight down, where every height is on the line of sight.
+	local function heightOnUpright(ray, x, y)
+		local denom = 1 - ray.dz * ray.dz
+		if denom < 0.03 then return nil end
+		local rx, ry, rz = ray.ox - x, ray.oy - y, ray.oz
+		local d = ray.dx * rx + ray.dy * ry + ray.dz * rz
+		return (ray.dz * d - rz) / -denom
+	end
+
+	local function isTrack(edge)
+		local ok, yes = pcall(function() return edge.roadType == api.type.enum.RoadType.TRACK end)
+		return ok and yes == true
+	end
+
+	local function component(id, kind)
+		return api.engine.getComponent(id, api.type.ComponentType[kind])
+	end
+
+	local function trackEdgesAt(node)
+		local ok, list = pcall(function() return api.engine.system.streetSystem.getNodeTrackSegments(node) end)
+		if ok and list ~= nil then return list end
+		return {}
+	end
+
+	-- The ends and tangents of an existing edge, as plain tables.
+	local function edgeCurve(edge)
+		local n0, n1 = component(edge.node0, "BASE_NODE"), component(edge.node1, "BASE_NODE")
+		if n0 == nil or n1 == nil then return nil end
+		return plain(n0.position), plain(edge.tangent0), plain(n1.position), plain(edge.tangent1)
+	end
+
+	-- For every track at the node: the unit direction in which that track would go on beyond the
+	-- node, with the slope in that direction.
+	local function exitsOfNode(node)
+		local exits = {}
+		for _, id in ipairs(trackEdgesAt(node)) do
+			local edge = component(id, "BASE_EDGE")
+			if edge ~= nil then
+				local t, sign = edge.tangent1, 1
+				if edge.node0 == node then t, sign = edge.tangent0, -1 end
+				local l = math.sqrt(t.x * t.x + t.y * t.y)
+				if l > 1e-6 then
+					exits[#exits + 1] = { x = sign * t.x / l, y = sign * t.y / l, slope = sign * t.z / l }
+				end
+			end
+		end
+		return exits
+	end
+
+	-- Where a path can join the tracks near (x, y): the nearest track node within radius, else the
+	-- nearest point of a track without signals. { kind = "node", node } or { kind = "edge", edge, u },
+	-- both with x, y, z and the exits (see exitsOfNode). nil when no track is in reach.
+	local function dockAt(x, y, radius)
+		local ok, found = pcall(function()
+			local octree = api.engine.util.octree
+			local best, bestD
+			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_NODE) or {}) do
+				local comp = component(id, "BASE_NODE")
+				if comp ~= nil then
+					local p = comp.position
+					local d = math.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y))
+					if d <= radius and (bestD == nil or d < bestD) then
+						local exits = exitsOfNode(id)
+						if #exits > 0 then
+							best, bestD = { kind = "node", node = id, x = p.x, y = p.y, z = p.z, exits = exits }, d
+						end
+					end
+				end
+			end
+			if best ~= nil then return best end
+			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
+				local edge = component(id, "BASE_EDGE")
+				-- A track with a signal or a stop on it is not split: they would have to move with it.
+				if edge ~= nil and isTrack(edge) and #(edge.objects or {}) == 0 then
+					local p0, t0, p1, t1 = edgeCurve(edge)
+					if p0 ~= nil then
+						local u, d = geo.nearestOnEdge(p0, t0, p1, t1, x, y)
+						local length = geo.edgeLength(p0, t0, p1, t1)
+						if d <= radius and (bestD == nil or d < bestD) and u * length >= SPLIT_MIN and (1 - u) * length >= SPLIT_MIN then
+							local pos, der = geo.edgeAt(p0, t0, p1, t1, u)
+							local l = math.sqrt(der.x * der.x + der.y * der.y)
+							if l > 1e-6 then
+								local dx, dy, slope = der.x / l, der.y / l, der.z / l
+								best, bestD = {
+									kind = "edge", edge = id, u = u, x = pos.x, y = pos.y, z = pos.z,
+									exits = { { x = dx, y = dy, slope = slope }, { x = -dx, y = -dy, slope = -slope } },
+								}, d
+							end
+						end
+					end
+				end
+			end
+			return best
+		end)
+		if ok then return found end
+		warn("dock search failed: " .. tostring(found))
+		return nil
+	end
+
+	-- The track nodes within radius of (x, y): where a path can start or end without splitting a track.
+	local function trackNodesNear(x, y, radius)
+		local out = {}
+		pcall(function()
+			for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_NODE) or {}) do
+				if #out >= HINT_MAX then break end
+				if #trackEdgesAt(id) > 0 then
+					local comp = component(id, "BASE_NODE")
+					if comp ~= nil then
+						local p = comp.position
+						out[#out + 1] = { node = id, x = p.x, y = p.y, z = p.z }
+					end
+				end
+			end
+		end)
+		return out
+	end
+
+	-- ---------------------------------------------------------------- bridges, tunnels, track types
+
+	-- The choices of the game's own track tool: "none" first, then what the year offers for rails.
+	-- Each has id (the type's id, -1 for none), name, iconPath, speedLimit. Second result: the index
+	-- of the fastest one, the default. nil when the game's list is not at hand.
+	local function structureObjects(rep, kind)
+		if menuCategoryUtil == nil then return nil end
+		local ok, objects, best = pcall(function()
+			local out = { menuCategoryUtil.createNoObject(kind) }
+			local rail = api.type.enum.Carrier.RAIL
+			for _, object in ipairs(menuCategoryUtil.getAvailableObjectsSorted(rep, api.engine.util.getYear())) do
+				for _, carrier in ipairs(object.carriers or {}) do
+					if carrier == rail then
+						out[#out + 1] = object
+						break
+					end
+				end
+			end
+			local bestIndex
+			for i, object in ipairs(out) do
+				if object.id >= 0 and object.isAutoSelectable ~= false
+					and (bestIndex == nil or (object.speedLimit or 0) > (out[bestIndex].speedLimit or 0)) then
+					bestIndex = i
+				end
+			end
+			return out, bestIndex
+		end)
+		if ok then return objects, best end
+		warn("list of " .. kind .. " types failed: " .. tostring(objects))
+		return nil
+	end
+
+	-- The id of the bridge or tunnel type to build with, -1 for none.
+	local function structureId(key, rep, kind)
+		local v = S.params[key]
+		if type(v) == "number" then return math.floor(v + 0.5) end
+		local objects, best = structureObjects(rep, kind)
+		if objects ~= nil then
+			local object = objects[best or 2] or objects[1]
+			return object and object.id or -1
+		end
+		-- Without the game's list: the first type that is not the placeholder.
+		local id = -1
+		pcall(function()
+			local ids = {}
+			for typeId, name in pairs(rep.getAll()) do
+				if string.find(tostring(name), "placeholder", 1, true) == nil then ids[#ids + 1] = typeId end
+			end
+			table.sort(ids)
+			if ids[1] ~= nil then id = ids[1] end
+		end)
+		return id
+	end
+
+	local function availableIn(template, year)
+		local ok, yes = pcall(function()
+			local a = template.availability
+			if a == nil then return true end
+			local from, to = a.yearFrom or 0, a.yearTo or 0
+			return (from == 0 or year >= from) and (to == 0 or year < to)
+		end)
+		return not ok or yes
+	end
+
+	-- The track template of the toolbar choice, or the nearest simpler one that the year offers.
+	-- Results: resource name, template, index into TRACK_TYPES.
+	local function trackTemplate()
+		local year = api.engine.util.getYear()
+		local wanted = S.params[KEY_TRACK] or 2
+		if TRACK_TYPES[wanted] == nil then wanted = 2 end
+		local catenary = (S.params[KEY_CATENARY] or 1) == 2
+		for typeIndex = wanted, 1, -1 do
+			local base = "::/infrastructure/track/" .. TRACK_TYPES[typeIndex] .. "/" .. TRACK_TYPES[typeIndex]
+			local names = { base .. ".street_template" }
+			if catenary then table.insert(names, 1, base .. "_catenary.street_template") end
+			for _, name in ipairs(names) do
+				local id = api.res.streetTemplateRep.find(name)
+				if id ~= nil and id >= 0 then
+					local template = api.res.streetTemplateRep.get(id)
+					if availableIn(template, year) then return name, template, typeIndex end
+				end
+			end
+		end
+		error(tr("No track type is available in this year."), 0)
+	end
+
+	-- ---------------------------------------------------------------- path
+
+	local function isEnd(index)
+		return index == 1 or index == #S.points
+	end
+
+	-- Where each waypoint is in effect: an end sits on its dock, every other waypoint at its fixed height or on the ground.
+	local function settle()
+		for i, p in ipairs(S.points) do
+			if isEnd(i) and p.snap ~= nil then
+				p.ex, p.ey, p.ez = p.snap.x, p.snap.y, p.snap.z
+			else
+				p.ex, p.ey, p.ez = p.x, p.y, p.z or terrainZ(p.x, p.y)
+			end
+		end
+	end
+
+	-- The exit of a docked end that fits the path best: the one that points most toward the next waypoint.
+	local function bestExit(snap, toX, toY)
+		local best, bestDot
+		for _, e in ipairs(snap.exits) do
+			local dot = e.x * toX + e.y * toY
+			if bestDot == nil or dot > bestDot then best, bestDot = e, dot end
+		end
+		return best
+	end
+
+	local function geoPoints()
+		local n = #S.points
+		local out = {}
+		for i, p in ipairs(S.points) do
+			local g = { x = p.ex, y = p.ey, z = p.ez }
+			-- A waypoint on the ground gives no height inside a marked bridge or tunnel.
+			g.auto = p.z == nil and not (isEnd(i) and p.snap ~= nil)
+			g.fixed = p.z ~= nil and not (isEnd(i) and p.snap ~= nil)
+			if isEnd(i) and p.snap ~= nil and n >= 2 then
+				local other = S.points[i == 1 and 2 or n - 1]
+				local e = bestExit(p.snap, other.ex - p.ex, other.ey - p.ey)
+				if e ~= nil then
+					-- The first waypoint leaves along the exit. The last one arrives against it.
+					if i == 1 then
+						g.dir, g.slope = { x = e.x, y = e.y }, e.slope
+					else
+						g.dir, g.slope = { x = -e.x, y = -e.y }, -e.slope
+					end
+				end
+			end
+			out[i] = g
+		end
+		return out
+	end
+
+	local function slopeLimit()
+		local v = S.params[KEY_SLOPE]
+		if type(v) ~= "number" then return SLOPES[SLOPE_DEFAULT] / 10000 end
+		if SLOPES[v] ~= nil then return SLOPES[v] / 10000 end
+		return v / 10000
+	end
+
+	-- The marked bridges and tunnels: each from one marked waypoint to the next one. A mark without a
+	-- partner runs to the end of the path, so a bridge shows while its far end is still to be set.
+	local function sections()
+		local out = {}
+		local open
+		for i, p in ipairs(S.points) do
+			if p.mark ~= nil then
+				if open == nil then
+					open = { from = i, kind = p.mark }
+				else
+					out[#out + 1] = { from = open.from, to = i, kind = open.kind }
+					open = nil
+				end
+			end
+		end
+		if open ~= nil and open.from < #S.points then
+			out[#out + 1] = { from = open.from, to = #S.points, kind = open.kind, open = true }
+		end
+		return out
+	end
+
+	-- The existing tracks and streets near a stretch of the path, as curves. Not the tracks the path
+	-- is docked to. For a bridge not the tunnels, for a tunnel not the bridges.
+	local function curvesNear(polyline, kind)
+		local curves = {}
+		local ok, err = pcall(function()
+			local skip = {}
+			for i, p in ipairs(S.points) do
+				if isEnd(i) and p.snap ~= nil then
+					if p.snap.kind == "edge" then
+						skip[p.snap.edge] = true
+					else
+						for _, id in ipairs(api.engine.system.streetSystem.getNodeSegments(p.snap.node) or {}) do skip[id] = true end
+					end
+				end
+			end
+			local types = api.type.enum.BaseEdgeType
+			local seen = {}
+			local lastX, lastY
+			for _, q in ipairs(polyline) do
+				if lastX == nil or math.abs(q.x - lastX) + math.abs(q.y - lastY) > 30 then
+					lastX, lastY = q.x, q.y
+					for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(q.x, q.y), 60, api.type.ComponentType.BASE_EDGE) or {}) do
+						if not seen[id] and not skip[id] then
+							seen[id] = true
+							local edge = component(id, "BASE_EDGE")
+							if edge ~= nil and not (kind == "bridge" and edge.type == types.TUNNEL)
+								and not (kind == "tunnel" and edge.type == types.BRIDGE) then
+								local p0, t0, p1, t1 = edgeCurve(edge)
+								if p0 ~= nil then
+									curves[#curves + 1] = {
+										p0 = p0, t0 = t0, p1 = p1, t1 = t1, id = id,
+										what = (isTrack(edge) and "track" or "street")
+											.. (edge.type == types.TUNNEL and " tunnel" or (edge.type == types.BRIDGE and " bridge" or "")),
+									}
+								end
+							end
+						end
+					end
+				end
+			end
+		end)
+		if not ok then warn("search for crossed tracks failed: " .. tostring(err)) end
+		return curves
+	end
+
+	local function currentPlan()
+		if S.planVersion ~= S.version then
+			settle()
+			-- With "no bridge" or "no tunnel" chosen, such parts stay on a dam or in a cutting.
+			local from = BRIDGE_FROM
+			local marked = sections()
+			local bridgeId = structureId(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge")
+			local tunnelId = structureId(KEY_TUNNEL, api.res.tunnelTypeRep, "Tunnel")
+			-- Speed limits: of the track, of its curves, and of the bridge and tunnel types.
+			local speed = { coeffs = SPEED_COEFFS }
+			pcall(function()
+				local _, template = trackTemplate()
+				for _, lane in ipairs(template.laneConfigs) do
+					if speed.max == nil or lane.speed > speed.max then speed.max = lane.speed end
+				end
+				local c = template.speedCoeffs
+				if c ~= nil and type(c[1]) == "number" and type(c[2]) == "number" and type(c[3]) == "number" then
+					speed.coeffs = { c[1], c[2], c[3] }
+				end
+			end)
+			pcall(function() if bridgeId >= 0 then speed.bridge = api.res.bridgeTypeRep.get(bridgeId).speedLimit end end)
+			pcall(function() if tunnelId >= 0 then speed.tunnel = api.res.tunnelTypeRep.get(tunnelId).speedLimit end end)
+			local ok, plan = pcall(geo.plan, geoPoints(), {
+				edgeLength = EDGE_LENGTH, maxSlope = slopeLimit(),
+				sections = marked, clearBridge = CLEAR_BRIDGE, clearTunnel = CLEAR_TUNNEL,
+				curves = #marked > 0 and curvesNear or nil,
+				bridgeFrom = bridgeId >= 0 and from or math.huge,
+				tunnelFrom = tunnelId >= 0 and TUNNEL_FROM or math.huge,
+				speed = speed.max ~= nil and speed or nil,
+			}, terrainZ)
+			if not ok then
+				warn("plan failed: " .. tostring(plan))
+				plan = nil
+			end
+			if plan ~= nil and debugOn() then
+				-- For the log: what the marked bridges and tunnels cross, once per change.
+				local parts = {}
+				for _, c in ipairs(plan.crossings or {}) do
+					parts[#parts + 1] = string.format("%s %s at %.1f (ground %.1f), path needs %.1f, has %.1f",
+						tostring(c.what), tostring(c.id), c.z, terrainZ(c.x, c.y), c.need or 0, c.have or 0)
+				end
+				local text = table.concat(parts, " | ")
+				if text ~= S.crossingLog then
+					S.crossingLog = text
+					if text ~= "" then say("crossings: " .. text) end
+				end
+			end
+			if plan ~= nil then
+				plan.sections = marked
+				-- Where the profile puts each waypoint: the end of a marked bridge is at the bridge's level.
+				for _, node in ipairs(plan.nodes) do
+					local p = node.waypoint and S.points[node.waypoint]
+					if p then
+						p.ez = node.z
+						p.rest = p.z == nil and node.z or nil
+					end
+				end
+			end
+			S.plan, S.planVersion = plan, S.version
+		end
+		return S.plan
+	end
+
+	-- Height of a waypoint above the ground under it, metres.
+	local function aboveGround(p)
+		return (p.ez or p.z or 0) - terrainZ(p.ex or p.x, p.ey or p.y)
+	end
+
+	-- The waypoint under the cursor: the one nearest to the line of sight, within PICK_ANGLE. Where
+	-- the game does not tell the camera, the nearest one on the map.
+	local function pickPoint(pos)
+		local ray = mouseRay(pos)
+		if ray ~= nil then
+			local best, bestA
+			for i, p in ipairs(S.points) do
+				local angle = p.ex ~= nil and rayAngle(ray, p.ex, p.ey, p.ez) or nil
+				if angle ~= nil and angle <= PICK_ANGLE and (bestA == nil or angle < bestA) then best, bestA = i, angle end
+			end
+			return best, bestA
+		end
+		local flat = {}
+		for i, p in ipairs(S.points) do flat[i] = { x = p.ex or p.x, y = p.ey or p.y } end
+		return geo.pick(flat, pos.x, pos.y, markerRadius() * 1.5)
+	end
+
+	-- The direction from the camera to a place, on the map (unit vector), and how much longer a flat
+	-- drawing there must be to look as tall as it is wide.
+	local function viewBasis(x, y, z)
+		local fx, fy, stretch = 0, 1, 1
+		pcall(function()
+			local eye = api.gui.camera.getEye()
+			local dx, dy = x - eye.x, y - eye.y
+			local flat = math.sqrt(dx * dx + dy * dy)
+			if flat > 1e-3 then fx, fy = dx / flat, dy / flat end
+			local dz = eye.z - z
+			if dz > 1 then stretch = math.sqrt(flat * flat + dz * dz) / dz end
+			if stretch > 2.5 then stretch = 2.5 end
+		end)
+		return fx, fy, stretch
+	end
+
+	-- A place on the screen-facing plane through a world position: `right` and `up` metres from it as
+	-- the screen shows them. Set after the boards are defined, further down.
+	local onBoard
+
+	-- The controls that float above the selected waypoint, in one level row on the screen: the bridge
+	-- button, the height handle straight above the waypoint (not on a docked one), the tunnel button,
+	-- and the button that gives up the waypoint's own height.
+	local function controlsAt()
+		local p = S.selected and S.points[S.selected]
+		if p == nil or p.ex == nil then return nil end
+		local r = markerRadius()
+		local up, step = r * HANDLE_LIFT, r * 2.3
+		local docked = isEnd(S.selected) and p.snap ~= nil
+		return {
+			handle = not docked and onBoard(p.ex, p.ey, p.ez, 0, up) or nil,
+			bridge = onBoard(p.ex, p.ey, p.ez, -step, up),
+			tunnel = onBoard(p.ex, p.ey, p.ez, step, up),
+			-- Only a waypoint with a height of its own can give it up.
+			reset = p.z ~= nil and not docked and onBoard(p.ex, p.ey, p.ez, step * 2, up) or nil,
+		}
+	end
+
+	-- The two buttons below the last waypoint, side by side on the screen: build the path (left), drop
+	-- it (right). nil while there is nothing to build.
+	local function pathControlsAt()
+		local plan = currentPlan()
+		local p = S.points[#S.points]
+		if plan == nil or #plan.edges == 0 or p == nil or p.ex == nil then return nil end
+		local r = markerRadius()
+		return {
+			build = onBoard(p.ex, p.ey, p.ez, -r * 1.45, -r * 3.2),
+			cancel = onBoard(p.ex, p.ey, p.ez, r * 1.45, -r * 3.2),
+		}
+	end
+
+	-- Which of the controls the line of sight is on: "handle", "bridge", "tunnel", "reset", "build" or
+	-- "cancel", the nearest within reach.
+	local function controlUnder(controls, ray, reach)
+		local best, bestA
+		for _, name in ipairs({ "handle", "bridge", "tunnel", "reset", "build", "cancel" }) do
+			local place = controls[name]
+			local angle = place ~= nil and rayAngle(ray, place.x, place.y, place.z) or nil
+			if angle ~= nil and angle <= reach and (bestA == nil or angle < bestA) then best, bestA = name, angle end
+		end
+		return best, bestA
+	end
+
+	-- The place on the curve under the cursor: { after (waypoint before it), x, y, z }. By the line of
+	-- sight where the game tells the camera, because a raised curve is not above its own ground.
+	local function pickCurve(pos)
+		local plan = currentPlan()
+		if plan == nil then return nil end
+		local ray = mouseRay(pos)
+		if ray == nil then
+			local after = geo.spanNear(plan, geoPoints(), pos.x, pos.y, markerRadius() * 1.5)
+			return after and { after = after, x = pos.x, y = pos.y } or nil
+		end
+		local best, bestA
+		for _, piece in ipairs(plan.pieces) do
+			local angle, u = raySegment(ray, { x = piece.x0, y = piece.y0, z = piece.z0 }, { x = piece.x1, y = piece.y1, z = piece.z1 })
+			if angle ~= nil and angle <= LINE_ANGLE and (bestA == nil or angle < bestA) then
+				bestA = angle
+				best = {
+					x = piece.x0 + (piece.x1 - piece.x0) * u, y = piece.y0 + (piece.y1 - piece.y0) * u,
+					z = piece.z0 + (piece.z1 - piece.z0) * u,
+				}
+			end
+		end
+		if best == nil then return nil end
+		best.after = geo.spanNear(plan, geoPoints(), best.x, best.y, 1)
+		if best.after == nil then return nil end
+		return best
+	end
+
+	local function removePoint(index)
+		if S.busy or #S.points == 0 then return false end
+		table.remove(S.points, index or #S.points)
+		S.selected = #S.points > 0 and math.min(index or #S.points, #S.points) or nil
+		S.dragging, S.drag = false, nil
+		S.status = nil
+		bump()
+		return true
+	end
+
+	local function clearPath()
+		S.points, S.selected, S.dragging, S.drag = {}, nil, false, nil
+		bump()
+	end
+
+	-- Sets the height of a waypoint. A height near the one it has by itself lets it follow that again.
+	-- The height a waypoint has by itself is the ground, or the level of its marked bridge or tunnel.
+	local function setHeight(p, z, catch)
+		local rest = p.rest or terrainZ(p.x, p.y)
+		local before = p.z
+		if z == nil or math.abs(z - rest) < catch then p.z = nil else p.z = z end
+		return p.z ~= before
+	end
+
+	local function selectedFree()
+		local p = S.selected and S.points[S.selected]
+		if p == nil or S.busy or (isEnd(S.selected) and p.snap ~= nil) then return nil end
+		return p
+	end
+
+	local function changeHeight(steps)
+		local p = selectedFree()
+		if p == nil then return end
+		setHeight(p, (p.z or p.rest or terrainZ(p.x, p.y)) + steps * HEIGHT_STEP, 0.25)
+		bump()
+	end
+
+	local function toGround()
+		local p = selectedFree()
+		if p == nil then return end
+		p.z = nil
+		bump()
+	end
+
+	-- Marks the selected waypoint as the start or end of a bridge or tunnel. The same mark again takes it off.
+	local function toggleMark(kind)
+		local p = S.selected and S.points[S.selected]
+		if p == nil or S.busy then return end
+		if p.mark == kind then p.mark = nil else p.mark = kind end
+		-- The level of a bridge or tunnel is found anew for a waypoint without a height of its own.
+		p.rest = nil
+		bump()
+	end
+
+	-- ---------------------------------------------------------------- proposal
+
+	local function ownedBy(entry, player, like)
+		local copied = false
+		if like ~= nil then
+			copied = pcall(function()
+				local owner = component(like, "PLAYER_OWNED")
+				if owner == nil then error("no owner") end
+				entry.playerOwned = owner
+			end)
+		end
+		if copied then return end
+		if not pcall(function() entry.playerOwned.player = player end) then
+			pcall(function()
+				local owner = api.type.PlayerOwned.new()
+				owner.player = player
+				entry.playerOwned = owner
+			end)
+		end
+	end
+
+	-- The whole path as one proposal: its edges and nodes, and for an end docked onto a track the
+	-- two halves that replace that track.
+	local function makeProposal(plan)
+		local templateName, template = trackTemplate()
+		local kinds = api.type.enum.BaseEdgeType
+		local bridgeIndex = structureId(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge")
+		local tunnelIndex = structureId(KEY_TUNNEL, api.res.tunnelTypeRep, "Tunnel")
+		local player = api.engine.util.getPlayer()
+
+		-- The docks of the two ends, by node of the plan.
+		local docks = {}
+		local splits, splitOrder, pieces = {}, {}, 0
+		for i, node in ipairs(plan.nodes) do
+			local point = node.waypoint and isEnd(node.waypoint) and S.points[node.waypoint]
+			if point and point.snap ~= nil then
+				docks[i] = point.snap
+				if point.snap.kind == "edge" then
+					local list = splits[point.snap.edge]
+					if list == nil then
+						list = {}
+						splits[point.snap.edge] = list
+						splitOrder[#splitOrder + 1] = point.snap.edge
+						pieces = pieces + 1
+					end
+					list[#list + 1] = { u = point.snap.u, node = i }
+					pieces = pieces + 1
+				end
+			end
+		end
+
+		-- New entities get temporary ids below zero: the edges first, then the nodes.
+		local nodeIds = {}
+		local nodes = {}
+		local nextNode = -(#plan.edges + pieces) - 1
+		for i, node in ipairs(plan.nodes) do
+			if docks[i] ~= nil and docks[i].kind == "node" then
+				nodeIds[i] = docks[i].node
+			else
+				local entry = api.type.NodeAndEntity.new()
+				entry.entity = nextNode
+				entry.comp.position = vec3(node.x, node.y, node.z)
+				nodes[#nodes + 1] = entry
+				nodeIds[i] = nextNode
+				nextNode = nextNode - 1
+			end
+		end
+
+		local edges = {}
+		for i, edge in ipairs(plan.edges) do
+			local a, b = plan.nodes[edge.n0], plan.nodes[edge.n1]
+			local entry = api.type.SegmentAndEntity.new()
+			entry.entity = -i
+			entry.type = SEGMENT_TRACK
+			entry.comp.node0 = nodeIds[edge.n0]
+			entry.comp.node1 = nodeIds[edge.n1]
+			entry.comp.position0 = vec3(a.x, a.y, a.z)
+			entry.comp.position1 = vec3(b.x, b.y, b.z)
+			entry.comp.tangent0 = vec3(edge.t0.x, edge.t0.y, edge.t0.z)
+			entry.comp.tangent1 = vec3(edge.t1.x, edge.t1.y, edge.t1.z)
+			if edge.kind == "bridge" and bridgeIndex >= 0 then
+				entry.comp.type, entry.comp.typeIndex = kinds.BRIDGE, bridgeIndex
+			elseif edge.kind == "tunnel" and tunnelIndex >= 0 then
+				entry.comp.type, entry.comp.typeIndex = kinds.TUNNEL, tunnelIndex
+			else
+				entry.comp.type, entry.comp.typeIndex = kinds.NORMAL, -1
+			end
+			entry.comp.roadType = api.type.enum.RoadType.TRACK
+			entry.comp.roadTemplate = templateName
+			entry.comp.roadStyle = template.streetStyle
+			entry.comp.laneConfigs = template.laneConfigs
+			-- Without the track distance of the template, tracks side by side share no ballast bed.
+			pcall(function()
+				local d = template.trackDistance
+				if type(d) == "number" and d > 0 then entry.comp.distance = d end
+			end)
+			pcall(function() entry.comp.edgeDecorations = {} end)
+			pcall(function() entry.comp.roadDevelopmentLocked = false end)
+			ownedBy(entry, player, nil)
+			edges[#edges + 1] = entry
+		end
+
+		-- A track with a dock on it is removed and laid again in parts that meet at the dock.
+		local removed = {}
+		local nextEdge = -#plan.edges - 1
+		for _, id in ipairs(splitOrder) do
+			local list = splits[id]
+			table.sort(list, function(a, b) return a.u < b.u end)
+			local old = component(id, "BASE_EDGE")
+			if old == nil then error(tr("The track at the end of the path is gone."), 0) end
+			if #(old.objects or {}) > 0 then error(tr("The track at the end of the path has a signal or a stop on it."), 0) end
+			local p0, t0, p1, t1 = edgeCurve(old)
+			if p0 == nil then error(tr("The track at the end of the path is gone."), 0) end
+			local bounds, ends = { 0 }, { old.node0 }
+			for _, s in ipairs(list) do
+				if s.u - bounds[#bounds] < 1e-3 then error(tr("Both ends of the path sit on the same spot."), 0) end
+				bounds[#bounds + 1] = s.u
+				ends[#ends + 1] = nodeIds[s.node]
+			end
+			bounds[#bounds + 1] = 1
+			ends[#ends + 1] = old.node1
+			for k = 1, #bounds - 1 do
+				local a, ta, b, tb = geo.edgePart(p0, t0, p1, t1, bounds[k], bounds[k + 1])
+				local entry = api.type.SegmentAndEntity.new()
+				entry.entity = nextEdge
+				nextEdge = nextEdge - 1
+				-- Each part is the old track's own component, read afresh.
+				entry.comp = component(id, "BASE_EDGE")
+				entry.type = SEGMENT_TRACK
+				entry.comp.node0, entry.comp.node1 = ends[k], ends[k + 1]
+				entry.comp.position0, entry.comp.position1 = vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z)
+				entry.comp.tangent0, entry.comp.tangent1 = vec3(ta.x, ta.y, ta.z), vec3(tb.x, tb.y, tb.z)
+				ownedBy(entry, player, id)
+				edges[#edges + 1] = entry
+			end
+			removed[#removed + 1] = id
+		end
+
+		local proposal = api.type.SimpleProposal.new()
+		proposal.streetProposal.nodesToAdd = nodes
+		proposal.streetProposal.edgesToAdd = edges
+		if #removed > 0 then proposal.streetProposal.edgesToRemove = removed end
+		local context = api.type.Context.new()
+		context.player = player
+		pcall(function() context.checkTerrainAlignment = true end)
+		pcall(function() context.gatherBuildings = true end)
+		pcall(function() context.gatherFields = true end)
+		-- Bridge pillars that would stand in something are moved aside by the game.
+		pcall(function() context.extendProposalRedoPillars = true end)
+		return proposal, context, templateName
+	end
+
+	local function gameMessages(data)
+		local out = {}
+		pcall(function()
+			local state = data.resultProposalData.errorState
+			for _, m in ipairs(state.messages or {}) do out[#out + 1] = tostring(m) end
+			for _, m in ipairs(state.warnings or {}) do out[#out + 1] = tostring(m) end
+		end)
+		return table.concat(out, "; ")
+	end
+
+	local function build()
+		if S.busy then return end
+		local plan = currentPlan()
+		if plan == nil or #plan.edges == 0 then
+			setStatus(tr("Set at least two waypoints first."))
+			return
+		end
+		local count = #plan.edges
+		local ok, err = pcall(function()
+			local proposal, context, templateName = makeProposal(plan)
+			say(string.format("build: %d edges, %d new nodes, %.0f m, max slope %.2f %%, bridge %.0f m, tunnel %.0f m, template %s",
+				#proposal.streetProposal.edgesToAdd, #proposal.streetProposal.nodesToAdd, plan.length, plan.maxSlope * 100,
+				plan.bridgeLength, plan.tunnelLength, templateName))
+			if debugOn() then
+				-- Each edge: its kind and how far its lowest and highest spot are from the ground.
+				local parts = {}
+				for i, edge in ipairs(plan.edges) do
+					parts[#parts + 1] = string.format("%d %s %.1f..%.1f", i, edge.kind, edge.minClear or 0, edge.maxClear or 0)
+				end
+				say("build edges: " .. table.concat(parts, " | "))
+			end
+			S.busy, S.busySince = true, os.clock()
+			redraw()
+			api.cmd.sendCommand(api.cmd.makeWorldBuildProposalCmd(proposal, context, false, true), function(data, success)
+				S.busy = false
+				if success then
+					clearPath()
+					setStatus(string.format(tr("Built: %d track segments."), count))
+				else
+					local text = gameMessages(data)
+					if text == "" then text = tr("the game gave no reason") end
+					setStatus(tr("Not built: ") .. text)
+				end
+			end)
+		end)
+		if not ok then
+			S.busy = false
+			setStatus(tr("Not built: ") .. tostring(err))
+		end
+	end
+
+	-- ---------------------------------------------------------------- preview by the game
+
+	-- Hands the path to the game's own preview: it draws the tracks, bridges and tunnels as its track
+	-- tool does, and says what they cost and what is in the way. While a waypoint is dragged, at most
+	-- every PREVIEW_PACE seconds, because a long track takes the game a moment.
+	local function refreshPreview()
+		if S.previewVersion == S.version or S.busy then return end
+		local now = os.clock()
+		if S.dragging and now - S.previewAt < PREVIEW_PACE then return end
+		S.previewVersion, S.previewAt = S.version, now
+		S.preview, S.info, S.infoKey = nil, nil, nil
+		local plan = currentPlan()
+		if plan ~= nil and #plan.edges > 0 then
+			local ok, proposal = pcall(makeProposal, plan)
+			if ok then
+				S.previewSerial = S.previewSerial + 1
+				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial }
+			else
+				S.info = { messages = { tostring(proposal) }, entities = {} }
+			end
+		end
+		redraw()
+	end
+
+	-- An entity in a few words, for the log.
+	local function describe(entity)
+		local ok, text = pcall(function()
+			local edge = component(entity, "BASE_EDGE")
+			if edge ~= nil then
+				local kind = isTrack(edge) and "track" or "street"
+				if edge.type == api.type.enum.BaseEdgeType.BRIDGE then kind = kind .. " bridge" end
+				if edge.type == api.type.enum.BaseEdgeType.TUNNEL then kind = kind .. " tunnel" end
+				return kind .. " " .. entity
+			end
+			if component(entity, "BASE_NODE") ~= nil then return "node " .. entity end
+			return "entity " .. entity
+		end)
+		return ok and text or ("entity " .. tostring(entity))
+	end
+
+	-- What the game found for the preview with this id.
+	local function takeProposalData(id, data)
+		local info = { id = id, messages = {}, entities = {} }
+		pcall(function() info.costs = data.costs end)
+		pcall(function()
+			for _, m in ipairs(data.errorState.messages or {}) do info.messages[#info.messages + 1] = tostring(m) end
+		end)
+		pcall(function()
+			local seen = {}
+			for _, c in ipairs(data.collisionInfo.collisionEntities or {}) do
+				if type(c.entity) == "number" and c.entity >= 0 and not seen[c.entity] then
+					seen[c.entity] = true
+					info.entities[#info.entities + 1] = c.entity
+				end
+			end
+		end)
+		local key = id .. "|" .. tostring(info.costs) .. "|" .. table.concat(info.messages, ";") .. "|" .. #info.entities
+		if key ~= S.infoKey and S.preview ~= nil and S.preview.id == id then
+			S.info, S.infoKey = info, key
+			if #info.messages > 0 then
+				-- For the log: what the game refuses, and what is in the way.
+				local what = {}
+				for i = 1, math.min(#info.entities, 8) do what[i] = describe(info.entities[i]) end
+				say("preview: " .. table.concat(info.messages, "; ") .. " | in the way: " .. table.concat(what, ", "))
+			end
+			redraw()
+		end
+	end
+
+	-- Looks for docks near the cursor, a few times a second.
+	local function refreshHints()
+		local now = os.clock()
+		if now - S.hintAt < HINT_PACE then return end
+		S.hintAt = now
+		local hints, hover = {}, nil
+		local pos = cursor()
+		if pos ~= nil and not S.busy then
+			local reach = markerRadius() * 12
+			if reach < 80 then reach = 80 elseif reach > 400 then reach = 400 end
+			hints = trackNodesNear(pos.x, pos.y, reach)
+			-- The next press, or the waypoint in the hand, would dock here.
+			if not S.dragging or isEnd(S.selected) then hover = dockAt(pos.x, pos.y, snapRadius()) end
+		end
+		local key = #hints .. ":" .. (hints[1] and hints[1].node or 0) .. ":" .. (hints[#hints] and hints[#hints].node or 0)
+		if hover ~= nil then
+			key = key .. ":" .. hover.kind .. (hover.node or hover.edge) .. string.format(":%.0f:%.0f", hover.x, hover.y)
+		end
+		if key ~= S.hintKey then
+			S.hintKey, S.hints, S.hover = key, hints, hover
+			redraw()
+		end
+	end
+
+	-- ---------------------------------------------------------------- world layer
+
+	local COLORS = {
+		green = { 0.20, 0.80, 0.35, 0.95 },
+		yellow = { 1.00, 0.80, 0.10, 0.95 },
+		red = { 0.90, 0.15, 0.15, 0.95 },
+		point = { 0.35, 0.70, 1.00, 0.95 },
+		selected = { 1.00, 1.00, 1.00, 1.00 },
+		docked = { 0.10, 0.90, 0.90, 1.00 },
+		hint = { 0.10, 0.90, 0.90, 0.55 },
+		bridge = { 1.00, 0.55, 0.10, 1.00 },
+		tunnel = { 0.70, 0.45, 1.00, 1.00 },
+		label = { 1.00, 1.00, 1.00, 1.00 },
+		ink = { 0.07, 0.09, 0.13, 1.00 },
+		reset = { 1.00, 1.00, 1.00, 1.00 },
+		build = { 0.25, 0.90, 0.40, 1.00 },
+		cancel = { 1.00, 0.30, 0.25, 1.00 },
+		speed = { 0.55, 0.85, 1.00, 1.00 },
+	}
+
+	local function color(name)
+		local c = COLORS[name]
+		return api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+	end
+
+	local function lineEdge(piece, col, width)
+		local dx, dy = piece.x1 - piece.x0, piece.y1 - piece.y0
+		local len = math.sqrt(dx * dx + dy * dy)
+		if len < 0.05 then return nil end
+		local straight = api.type.EdgeGeometry.Straight.new()
+		straight.pos = { vec2(piece.x0, piece.y0), vec2(piece.x1, piece.y1) }
+		local g = api.type.EdgeGeometry.new()
+		g.straight = straight
+		g.height = vec2(piece.z0, piece.z1)
+		g.width = width
+		g.length = len
+		local viz = builtin.type.EdgeRenderable.Edge.new(g)
+		viz.colors = { col, col, col }
+		viz.stepSize = 1
+		viz.width = width
+		viz.offsetZ = 1.5
+		return viz
+	end
+
+	local function ringEdge(x, y, z, radius, col, width)
+		local arc = api.type.EdgeGeometry.Arc.new()
+		arc.center = vec2(x, y)
+		arc.radius = radius
+		arc.startAngle = 0
+		arc.angle = 2 * math.pi
+		local g = api.type.EdgeGeometry.new()
+		g.arc = arc
+		g.height = vec2(z, z)
+		g.width = width
+		g.length = 2 * math.pi * radius
+		local viz = builtin.type.EdgeRenderable.Edge.new(g)
+		viz.colors = { col, col, col }
+		viz.stepSize = 1
+		viz.width = width
+		viz.offsetZ = 1.5
+		return viz
+	end
+
+	-- Signs. Everything the tool writes or shows as a button stands on a board: a plane at a place in
+	-- the world that faces the camera, so it reads the same from every angle, as a tooltip does. A
+	-- board is made of the same lines as the rest: a line that climbs is a strip that stands upright
+	-- and is as wide as the line, so one short, very wide line is a filled plate, and thin lines on it
+	-- are the writing.
+	-- board(x, y, z) gives the plane: r (to the right on the screen) and u (up on the screen) as world
+	-- vectors, and how much wider a level line must be to look as thick as an upright one.
+	-- The camera for one drawing: where it is and along which line it looks, from the camera to the
+	-- spot it looks at. { ex, ey, ez, fx, fy (unit, on the map), sin, cos (of its pitch) }; nil where
+	-- the game does not tell both.
+	local function cameraBasis()
+		local ok, cam = pcall(function()
+			local eye = api.gui.camera.getEye()
+			local data = api.gui.camera.getCameraData()
+			local cx, cy
+			pcall(function() cx, cy = data[1], data[2] end)
+			if type(cx) ~= "number" or type(cy) ~= "number" then cx, cy = data.x, data.y end
+			if type(cx) ~= "number" or type(cy) ~= "number" then return nil end
+			local dx, dy, dz = cx - eye.x, cy - eye.y, eye.z - terrainZ(cx, cy)
+			local flat = math.sqrt(dx * dx + dy * dy)
+			local dist = math.sqrt(flat * flat + dz * dz)
+			if dist < 1e-3 or dz <= 0 then return nil end
+			local cam = { ex = eye.x, ey = eye.y, ez = eye.z, fx = 0, fy = 1, sin = dz / dist, cos = flat / dist }
+			if flat > 1e-3 then cam.fx, cam.fy = dx / flat, dy / flat end
+			return cam
+		end)
+		if ok then return cam end
+		return nil
+	end
+
+	-- All boards of one drawing are parallel to the screen: they face along the camera's own line of
+	-- sight (S.cam, set at the start of a drawing). Where the game does not tell it, each board faces
+	-- the camera from its own place.
+	local function board(x, y, z)
+		local fx, fy, sin, cos = 0, 1, 1, 0
+		if S.cam ~= nil then
+			fx, fy, sin, cos = S.cam.fx, S.cam.fy, S.cam.sin, S.cam.cos
+		else
+			pcall(function()
+				local eye = api.gui.camera.getEye()
+				local dx, dy, dz = x - eye.x, y - eye.y, eye.z - z
+				local flat = math.sqrt(dx * dx + dy * dy)
+				local dist = math.sqrt(flat * flat + dz * dz)
+				if flat > 1e-3 then fx, fy = dx / flat, dy / flat end
+				if dist > 1e-3 and dz > 0 then sin, cos = dz / dist, flat / dist end
+			end)
+		end
+		-- Seen level, up on the screen is straight up. A line needs some length on the map, so the board leans a little.
+		if sin < 0.15 then sin = 0.15 end
+		return {
+			x = x, y = y, z = z, rx = fy, ry = -fx, ux = fx * sin, uy = fy * sin, uz = cos,
+			gain = 1 / math.max(sin, 0.35),
+		}
+	end
+
+	onBoard = function(x, y, z, right, up)
+		S.cam = cameraBasis()
+		local b = board(x, y, z)
+		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up }
+	end
+
+	-- The game draws a line twice as wide as the width it is given.
+	local WIDTH = 0.5
+
+	-- A line on a board from (u0, v0) to (u1, v1), in metres to the right and up from its place, `width` metres thick.
+	local function boardLine(bag, b, u0, v0, u1, v1, col, width)
+		local du, dv = math.abs(u1 - u0), math.abs(v1 - v0)
+		-- A level line lies flat and is seen from the side: wider, to look as thick as the others.
+		local level = du + dv > 1e-9 and du / (du + dv) or 0
+		local viz = lineEdge({
+			x0 = b.x + b.rx * u0 + b.ux * v0, y0 = b.y + b.ry * u0 + b.uy * v0, z0 = b.z + b.uz * v0,
+			x1 = b.x + b.rx * u1 + b.ux * v1, y1 = b.y + b.ry * u1 + b.uy * v1, z1 = b.z + b.uz * v1,
+		}, col, width * WIDTH * (1 + (b.gain - 1) * level))
+		if viz ~= nil then bag[#bag + 1] = viz end
+	end
+
+	-- A filled plate on a board, from u0 to u1 and from v0 to v1: one upright line as wide as the plate.
+	local function boardPlate(bag, b, u0, v0, u1, v1, col)
+		local viz = lineEdge({
+			x0 = b.x + b.rx * (u0 + u1) / 2 + b.ux * v0, y0 = b.y + b.ry * (u0 + u1) / 2 + b.uy * v0, z0 = b.z + b.uz * v0,
+			x1 = b.x + b.rx * (u0 + u1) / 2 + b.ux * v1, y1 = b.y + b.ry * (u0 + u1) / 2 + b.uy * v1, z1 = b.z + b.uz * v1,
+		}, col, math.abs(u1 - u0) * WIDTH)
+		if viz ~= nil then bag[#bag + 1] = viz end
+	end
+
+	local PLATES = {
+		dark = { 0.07, 0.09, 0.13, 0.90 },
+		speed = { 0.14, 0.36, 0.62, 0.94 },
+		green = { 0.08, 0.42, 0.18, 0.94 },
+		yellow = { 0.66, 0.48, 0.04, 0.94 },
+		red = { 0.66, 0.10, 0.10, 0.94 },
+		bridge = { 0.85, 0.42, 0.04, 0.96 },
+		tunnel = { 0.48, 0.28, 0.80, 0.96 },
+		build = { 0.10, 0.55, 0.22, 0.96 },
+		white = { 1.00, 1.00, 1.00, 0.96 },
+	}
+	local function plateColor(name)
+		local c = PLATES[name] or PLATES.dark
+		return api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+	end
+
+	-- A sign with a text of digits, sign, point and %: white writing on a plate. size is the height of
+	-- a character in metres. The sign stands with the left edge of its text `left` metres to the
+	-- right of the place and its foot `up` metres above it.
+	local function sign(bag, text, x, y, z, size, plate, left, up)
+		local b = board(x, y, z)
+		local pad = size * 0.3
+		boardPlate(bag, b, left - pad, up - pad, left + glyphs.width(text) * size + pad, up + size + pad, plateColor(plate))
+		local white = color("label")
+		local ox = left
+		for i = 1, #text do
+			local g = glyphs.font[string.sub(text, i, i)]
+			if g ~= nil then
+				for _, st in ipairs(g.strokes) do
+					boardLine(bag, b, ox + st[1] * size, up + st[2] * size, ox + st[3] * size, up + st[4] * size, white, size * 0.13)
+				end
+				ox = ox + (g.width + glyphs.GAP) * size
+			end
+		end
+	end
+
+	-- Where a rectangle on the board at a place is on the screen, as angles from the middle of the
+	-- view: { left, right, bottom, top }. nil without the camera or behind it.
+	local function screenBox(x, y, z, u0, v0, u1, v1)
+		local cam = S.cam
+		if cam == nil then return nil end
+		local dx, dy, dz = x - cam.ex, y - cam.ey, z - cam.ez
+		local depth = (dx * cam.fx + dy * cam.fy) * cam.cos - dz * cam.sin
+		if depth < 1 then return nil end
+		local cu = dx * cam.fy - dy * cam.fx
+		local cv = (dx * cam.fx + dy * cam.fy) * cam.sin + dz * cam.cos
+		return { (cu + u0) / depth, (cu + u1) / depth, (cv + v0) / depth, (cv + v1) / depth }
+	end
+
+	local function overlaps(box, taken)
+		for _, t in ipairs(taken) do
+			if box[1] < t[2] and box[2] > t[1] and box[3] < t[4] and box[4] > t[3] then return true end
+		end
+		return false
+	end
+
+	-- Draws the signs ({ text, x, y, z, size, plate, left (nil: centred), up, optional }) in their
+	-- order, each where it covers no button and no earlier sign: it moves up a row at a time until it
+	-- is free. An optional sign that finds no room in two rows is left out.
+	local function placeSigns(bag, signs, taken)
+		for _, sg in ipairs(signs) do
+			local width = glyphs.width(sg.text) * sg.size
+			local pad = sg.size * 0.3
+			local left = sg.left or -width / 2
+			local row = sg.size + 2 * pad + sg.size * 0.2
+			local up, show = sg.up, true
+			if screenBox(sg.x, sg.y, sg.z, 0, 0, 1, 1) ~= nil then
+				show = false
+				for k = 0, (sg.optional and 1 or 5) do
+					local box = screenBox(sg.x, sg.y, sg.z, left - pad, sg.up + k * row - pad, left + width + pad, sg.up + k * row + sg.size + pad)
+					if not overlaps(box, taken) then
+						taken[#taken + 1] = box
+						up, show = sg.up + k * row, true
+						break
+					end
+				end
+				if not show and not sg.optional then
+					show = true
+					taken[#taken + 1] = screenBox(sg.x, sg.y, sg.z, left - pad, up - pad, left + width + pad, up + sg.size + pad)
+				end
+			end
+			if show then sign(bag, sg.text, sg.x, sg.y, sg.z, sg.size, sg.plate, left, up) end
+		end
+	end
+
+	-- A button: a square plate with its picture. Switched on, the plate has the button's colour and the
+	-- picture is white; otherwise the plate is dark, with picture and frame in the button's colour.
+	local function buttonEdges(bag, kind, at, on, radius, tint, taken)
+		local b = board(at.x, at.y, at.z)
+		local half = radius * 0.95
+		local col = color(tint == "white" and "selected" or tint or kind)
+		boardPlate(bag, b, -half, -half, half, half, plateColor(on and (tint or kind) or "dark"))
+		if not on then
+			local frame = radius * 0.1
+			boardLine(bag, b, -half, -half, half, -half, col, frame)
+			boardLine(bag, b, -half, half, half, half, col, frame)
+			boardLine(bag, b, -half, -half, -half, half, col, frame)
+			boardLine(bag, b, half, -half, half, half, col, frame)
+		end
+		local ink = on and color(tint == "white" and "ink" or "label") or col
+		local icon = glyphs.icons[kind]
+		local k = half * 0.66
+		for _, pl in ipairs(icon.plates) do
+			boardPlate(bag, b, pl[1] * k, pl[2] * k, pl[3] * k, pl[4] * k, ink)
+		end
+		for _, st in ipairs(icon.strokes) do
+			boardLine(bag, b, st[1] * k, st[2] * k, st[3] * k, st[4] * k, ink, icon.thick * k)
+		end
+		local box = screenBox(at.x, at.y, at.z, -half, -half, half, half)
+		if taken ~= nil and box ~= nil then taken[#taken + 1] = box end
+	end
+
+	-- A height as the label shows it: "+8", "-2.5", "0".
+	local function heightText(h)
+		local r = math.floor(h * 2 + 0.5) / 2
+		if r == 0 then return "0" end
+		if r == math.floor(r) then return string.format("%+d", r) end
+		return string.format("%+.1f", r)
+	end
+
+	-- The lines over the world: the curve coloured by slope (bridges wide, tunnels as a broken line),
+	-- a ring per waypoint with a sign of its height above the ground beside it, a second ring on the
+	-- waypoints that start or end a bridge or tunnel, above the selected waypoint the buttons for its
+	-- height (middle), bridge (left), tunnel (right) and giving up its height, a small ring where a
+	-- marked bridge or tunnel crosses something, a blue sign with the speed limit above each stretch,
+	-- a sign with the steepest slope between each two waypoints, a tick and a cross at the last
+	-- waypoint to build or drop the path, small rings on the track nodes near the cursor, and a ring
+	-- where the cursor would dock.
+	local function overlay()
+		local bag = {}
+		local plan = currentPlan()
+		local limit = slopeLimit()
+		local radius = markerRadius()
+		local base = radius * 0.2
+		S.cam = cameraBasis()
+		local heights, slopes, speeds = {}, {}, {}
+		-- Over the game's track preview the line is only the slope marking.
+		local line = S.preview ~= nil and base * 0.6 or base
+		if plan ~= nil then
+			for i, piece in ipairs(plan.pieces) do
+				if not (piece.kind == "tunnel" and i % 2 == 0) then
+					local width = piece.kind == "bridge" and line * 2 or line
+					local viz = lineEdge(piece, color(geo.slopeClass(piece.slope, limit)), width)
+					if viz ~= nil then bag[#bag + 1] = viz end
+				end
+			end
+			for _, c in ipairs(plan.crossings or {}) do
+				-- At the height the path needs there: red where the path does not reach it.
+				local name = c.short > 0 and "red" or (c.kind == "tunnel" and "tunnel" or "bridge")
+				bag[#bag + 1] = ringEdge(c.x, c.y, c.need, radius * 0.4, color(name), base * 0.6)
+			end
+			-- The speed limit of each stretch, in km/h: a blue sign above its middle. A stretch that
+			-- differs from the last one shown by 2 km/h or less gets none.
+			local shown
+			for _, sp in ipairs(plan.speeds or {}) do
+				if shown == nil or math.abs(sp.kmh - shown) > 2 then
+					shown = sp.kmh
+					speeds[#speeds + 1] = {
+						text = tostring(sp.kmh), x = sp.x, y = sp.y, z = sp.z, size = radius * 0.85, plate = "speed",
+						up = radius * 0.8, optional = true,
+					}
+				end
+			end
+			-- The steepest slope between each two waypoints, in percent: a sign in the colour of the marking.
+			for _, sl in ipairs(plan.slopes or {}) do
+				slopes[#slopes + 1] = {
+					text = string.format("%.1f%%", sl.slope * 100), x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85,
+					plate = geo.slopeClass(sl.slope, limit), up = radius * 0.8,
+				}
+			end
+		end
+		for _, hint in ipairs(S.hints) do
+			bag[#bag + 1] = ringEdge(hint.x, hint.y, hint.z, radius * 0.5, color("hint"), base * 0.6)
+		end
+		if S.hover ~= nil then
+			bag[#bag + 1] = ringEdge(S.hover.x, S.hover.y, S.hover.z, radius * 0.8, color("docked"), base)
+		end
+		for i, p in ipairs(S.points) do
+			if p.ex ~= nil then
+				local docked = isEnd(i) and p.snap ~= nil
+				local name = "point"
+				if i == S.selected then name = "selected" elseif docked then name = "docked" end
+				local size = i == S.selected and radius * 1.3 or radius
+				bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size, color(name), base)
+				if p.mark ~= nil then
+					bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size * 1.35, color(p.mark), base)
+				end
+				if not docked then
+					heights[#heights + 1] = {
+						text = heightText(aboveGround(p)), x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
+						left = size * 1.5, up = -radius * 0.4,
+					}
+				end
+			end
+		end
+		-- The signs first, so the buttons lie over them where they still meet. Signs keep clear of the buttons.
+		local taken = {}
+		local buttons = {}
+		local controls = controlsAt()
+		if controls ~= nil then
+			local handle = controls.handle
+			if handle ~= nil then
+				buttonEdges(buttons, "handle", handle, true, radius, "white", taken)
+			end
+			local mark = S.points[S.selected].mark
+			buttonEdges(buttons, "bridge", controls.bridge, mark == "bridge", radius, nil, taken)
+			buttonEdges(buttons, "tunnel", controls.tunnel, mark == "tunnel", radius, nil, taken)
+			if controls.reset ~= nil then buttonEdges(buttons, "reset", controls.reset, false, radius, nil, taken) end
+		end
+		local pathControls = pathControlsAt()
+		if pathControls ~= nil then
+			-- The tick is yellow while the game says the path cannot be built as it is.
+			local refused = S.info ~= nil and #S.info.messages > 0
+			buttonEdges(buttons, "build", pathControls.build, true, radius * 1.2, refused and "yellow" or nil, taken)
+			buttonEdges(buttons, "cancel", pathControls.cancel, false, radius * 1.2, nil, taken)
+		end
+		placeSigns(bag, heights, taken)
+		placeSigns(bag, slopes, taken)
+		placeSigns(bag, speeds, taken)
+		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
+		return bag
+	end
+
+	-- The text at the cursor, and whether it reports a problem. Only what cannot be read off the path
+	-- itself: its length, steepest slope and speeds in one line, what the game refuses, a curve too
+	-- tight for the track (the game only says that it cannot build), and the outcome of a build.
+	local function tooltipText()
+		local lines = {}
+		local bad = false
+		local plan = currentPlan()
+		if #S.points == 0 then
+			lines[#lines + 1] = tr("Click: set a waypoint. Rings on the tracks: start or end there to join them.")
+		elseif plan ~= nil then
+			local line = string.format(tr("%.0f m | steepest %.1f %%"), plan.length, plan.maxSlope * 100)
+			if plan.minSpeed ~= nil then
+				local slow, fast = math.floor(plan.minSpeed * 3.6 + 0.5), math.floor(plan.maxSpeed * 3.6 + 0.5)
+				line = line .. " | " .. (slow == fast and string.format(tr("%d km/h"), slow) or string.format(tr("%d to %d km/h"), slow, fast))
+			end
+			lines[#lines + 1] = line
+			local least
+			pcall(function()
+				local _, template = trackTemplate()
+				least = template.minCurveRadius
+			end)
+			if type(least) == "number" and plan.minRadius < least then
+				lines[#lines + 1] = string.format(tr("Curve too tight: %.0f m, this track needs %.0f m"), plan.minRadius, least)
+			end
+		end
+		if S.info ~= nil and #S.info.messages > 0 then
+			bad = true
+			lines[#lines + 1] = tr("Cannot be built: ") .. table.concat(S.info.messages, "; ")
+		end
+		if S.busy then lines[#lines + 1] = tr("Building ...") end
+		if S.status ~= nil then lines[#lines + 1] = S.status end
+		return table.concat(lines, "\n"), bad
+	end
+
+	-- Everything about the path in words, for the tests and for the log.
+	local function detailText()
+		local lines = {}
+		local bad = false
+		local plan = currentPlan()
+		if #S.points == 0 then
+			lines[#lines + 1] = tr("Click: set a waypoint. Drag: move it. Right click: remove it.")
+			lines[#lines + 1] = tr("Rings on the tracks: start or end there to join them.")
+			lines[#lines + 1] = tr("Above the selected waypoint: drag the small ring for the height. Left of it: bridge. Right of it: tunnel, then back to the ground.")
+			lines[#lines + 1] = tr("At the last waypoint: the tick builds the path, the cross drops it.")
+		elseif plan == nil then
+			lines[#lines + 1] = tr("Set the next waypoint.")
+		else
+			local limit = slopeLimit()
+			local line = string.format(tr("%d waypoints | %.0f m | steepest %.1f %% (limit %.1f %%)"),
+				#S.points, plan.length, plan.maxSlope * 100, limit * 100)
+			if plan.maxSlope > limit + 1e-9 then line = line .. " !" end
+			lines[#lines + 1] = line
+			if plan.bridgeLength > 0 or plan.tunnelLength > 0 then
+				lines[#lines + 1] = string.format(tr("Bridge %.0f m | Tunnel %.0f m"), plan.bridgeLength, plan.tunnelLength)
+			end
+			local okType, _, template, used = pcall(trackTemplate)
+			if okType and used ~= (S.params[KEY_TRACK] or 2) then
+				lines[#lines + 1] = string.format(tr("Built as %s: the chosen track type is not available yet."), tr(TRACK_LABELS[used]))
+			end
+			if plan.minRadius < 2000 then
+				local least
+				pcall(function() least = template.minCurveRadius end)
+				if type(least) == "number" and plan.minRadius < least then
+					lines[#lines + 1] = string.format(tr("Tightest curve %.0f m: too tight, this track needs %.0f m !"), plan.minRadius, least)
+				else
+					lines[#lines + 1] = string.format(tr("Tightest curve %.0f m"), plan.minRadius)
+				end
+			end
+		end
+		local p = S.selected and S.points[S.selected]
+		if p ~= nil then
+			if isEnd(S.selected) and p.snap ~= nil then
+				lines[#lines + 1] = string.format(tr("Waypoint %d: docked to the existing track"), S.selected)
+			else
+				lines[#lines + 1] = string.format(tr("Waypoint %d: %s m to the ground"), S.selected, heightText(aboveGround(p)))
+			end
+			if p.mark == "bridge" then lines[#lines + 1] = tr("This waypoint starts or ends a bridge.") end
+			if p.mark == "tunnel" then lines[#lines + 1] = tr("This waypoint starts or ends a tunnel.") end
+		end
+		if plan ~= nil then
+			for _, sec in ipairs(plan.sections or {}) do
+				if sec.open then
+					lines[#lines + 1] = tr(sec.kind == "tunnel" and "Tunnel open: mark the waypoint where it ends."
+						or "Bridge open: mark the waypoint where it ends.")
+				end
+			end
+			if #(plan.crossings or {}) > 0 then
+				local short = 0
+				for _, c in ipairs(plan.crossings) do short = math.max(short, c.short) end
+				if short > 0 then
+					bad = true
+					lines[#lines + 1] = string.format(tr("Crossings: %d. Too close to one of them: %.1f m are missing (red ring) !"), #plan.crossings, short)
+				else
+					lines[#lines + 1] = string.format(tr("Crossings: %d, each cleared by %d m"), #plan.crossings, CLEAR_BRIDGE)
+				end
+			end
+			if plan.minSpeed ~= nil then
+				local slow, fast = math.floor(plan.minSpeed * 3.6 + 0.5), math.floor(plan.maxSpeed * 3.6 + 0.5)
+				lines[#lines + 1] = slow == fast and string.format(tr("Speed %d km/h"), slow)
+					or string.format(tr("Speed %d to %d km/h"), slow, fast)
+			end
+		end
+		if S.info ~= nil and #S.info.messages > 0 then
+			bad = true
+			lines[#lines + 1] = tr("Cannot be built: ") .. table.concat(S.info.messages, "; ")
+		end
+		if S.busy then lines[#lines + 1] = tr("Building ...") end
+		if S.status ~= nil then lines[#lines + 1] = S.status end
+		return table.concat(lines, "\n"), bad
+	end
+
+	local function press(pos, e)
+		if S.busy then return end
+		S.status = nil
+		currentPlan()
+		local ray = mouseRay(pos)
+		if not S.cameraLogged then
+			-- Once, for the log: whether the game tells where the camera is.
+			S.cameraLogged = true
+			say(ray and string.format("camera at %.0f %.0f %.0f, cursor at %.0f %.0f %.0f", ray.ox, ray.oy, ray.oz, pos.x, pos.y, pos.z)
+				or "camera position not available: waypoints are picked on the map")
+		end
+		-- The controls above the selected waypoint come first: its two buttons and its height handle.
+		local controls = controlsAt() or {}
+		for name, place in pairs(pathControlsAt() or {}) do controls[name] = place end
+		local control, controlAngle
+		if ray ~= nil then control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6) end
+		-- A waypoint nearer to the cursor than the control goes first: seen from far away they lie close together.
+		local index, pointAngle = pickPoint(pos)
+		if control ~= nil and pointAngle ~= nil and pointAngle < controlAngle then control = nil end
+		if control == "build" then
+			build()
+			return
+		end
+		if control == "cancel" then
+			clearPath()
+			return
+		end
+		if control == "bridge" or control == "tunnel" then
+			toggleMark(control)
+			return
+		end
+		if control == "reset" then
+			toGround()
+			return
+		end
+		if control == "handle" then
+			local p = S.points[S.selected]
+			S.cam = cameraBasis()
+			local b = board(p.ex, p.ey, p.ez)
+			local at = b.uz >= 0.17 and heightOnUpright(ray, p.ex, p.ey) or nil
+			if at ~= nil then
+				-- The handle keeps its place under the cursor: the waypoint follows below it.
+				S.drag = { mode = "height", offset = at - p.ez }
+			else
+				-- Looking (almost) straight down, moving the mouse up the screen raises the waypoint metre for metre.
+				local l = math.sqrt(b.ux * b.ux + b.uy * b.uy)
+				S.drag = { mode = "height", flat = true, x = pos.x, y = pos.y, fx = b.ux / l, fy = b.uy / l, startZ = p.ez }
+			end
+			S.dragging = true
+			redraw()
+			return
+		end
+		if index ~= nil then
+			local p = S.points[index]
+			S.drag = { mode = "move", ox = (p.ex or p.x) - pos.x, oy = (p.ey or p.y) - pos.y }
+		else
+			local on = pickCurve(pos)
+			local point
+			if on ~= nil and on.after < #S.points then
+				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
+				local a, b = S.points[on.after], S.points[on.after + 1]
+				point = { x = on.x, y = on.y }
+				if on.z ~= nil and (a.z ~= nil or b.z ~= nil) then setHeight(point, on.z, GROUND_CATCH) end
+				table.insert(S.points, on.after + 1, point)
+				index = on.after + 1
+			else
+				point = { x = pos.x, y = pos.y }
+				-- A new waypoint after a raised or lowered one continues at that height: a bridge stays level.
+				local last = S.points[#S.points]
+				if last ~= nil and last.z ~= nil then setHeight(point, last.z, 0.25) end
+				S.points[#S.points + 1] = point
+				index = #S.points
+			end
+			-- Docks are found once, where the waypoint is put, so zooming does not undo them.
+			point.snap = dockAt(point.x, point.y, snapRadius())
+			S.drag = { mode = "move", ox = 0, oy = 0 }
+		end
+		S.selected, S.dragging = index, true
+		bump()
+	end
+
+	local function onMouse(e)
+		local T = api.gui.mouse.Event.Type
+		if e.type == T.Moved or e.type == T.Wheel then return false end
+		if e.button == 0 then
+			if e.type == T.Pressed then
+				local pos = cursor()
+				if pos ~= nil then press(pos, e) end
+				return true
+			elseif e.type == T.Released then
+				S.dragging, S.drag = false, nil
+				bump()
+				return true
+			end
+		elseif e.button == 2 then
+			if e.type == T.Pressed or e.type == T.PressedOutside then
+				S.rmb = { x = e.x, y = e.y }
+			elseif e.type == T.Clicked or e.type == T.Released then
+				local from = S.rmb
+				S.rmb = nil
+				local moved = 0
+				if from ~= nil and e.x ~= nil and e.y ~= nil then
+					moved = math.max(math.abs(e.x - from.x), math.abs(e.y - from.y))
+				end
+				-- Released and Clicked may both come for one click.
+				if moved <= CLICK_MAX_PX and os.clock() - S.lastRemove > 0.05 and #S.points > 0 then
+					local pos = cursor()
+					local index = pos ~= nil and pickPoint(pos) or nil
+					if removePoint(index) then
+						S.lastRemove = os.clock()
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function step()
+		if S.busy and os.clock() - S.busySince > BUILD_TIMEOUT then
+			S.busy = false
+			setStatus(tr("Not built: the game gave no answer."))
+		end
+		if S.dragging and S.selected ~= nil and S.drag ~= nil then
+			local p = S.points[S.selected]
+			local drag = S.drag
+			if p ~= nil and drag.mode == "height" then
+				local pos = cursor()
+				local z
+				if pos ~= nil and drag.flat then
+					z = drag.startZ + (pos.x - drag.x) * drag.fx + (pos.y - drag.y) * drag.fy
+				elseif pos ~= nil then
+					local ray = mouseRay(pos)
+					local at = ray and heightOnUpright(ray, p.ex, p.ey) or nil
+					if at ~= nil then z = at - drag.offset end
+				end
+				if z ~= nil then
+					z = math.floor(z / HEIGHT_GRID + 0.5) * HEIGHT_GRID
+					if setHeight(p, z, GROUND_CATCH) then bump() end
+				end
+			elseif p ~= nil then
+				local pos = cursor()
+				if pos ~= nil then
+					local x, y = pos.x + drag.ox, pos.y + drag.oy
+					if math.abs(x - p.x) > 0.2 or math.abs(y - p.y) > 0.2 then
+						p.x, p.y = x, y
+						p.snap = dockAt(x, y, snapRadius())
+						bump()
+					end
+				end
+			end
+		end
+		refreshHints()
+		refreshPreview()
+	end
+
+	-- A toolbar event reaches every mounted instance. `seq` lets only the first one act.
+	local function firstOf(name, payload)
+		local seq = type(payload) == "table" and payload.seq or nil
+		if seq ~= nil and S.seen[name] == seq then return false end
+		S.seen[name] = seq
+		return true
+	end
+
+	local Action = react.RegisterRecipe(RECIPE, function(param)
+		-- All hooks first, in a fixed order. The isActive gate comes after them.
+		local drawState = react.useState(S.draw)
+		local refParam = react.useRef(param)
+		local refWasActive = react.useRef(false)
+		refParam:set(param)
+
+		react.onEvent(EV_PARAM, function(_name, payload)
+			if type(payload) ~= "table" or payload.key == nil then return end
+			S.params[payload.key] = payload.value
+			bump()
+		end)
+		react.onEvent(EV_BUILD, function(name, payload)
+			if firstOf(name, payload) then build() end
+		end)
+		react.onEvent(EV_UNDO, function(name, payload)
+			if firstOf(name, payload) then removePoint(nil) end
+		end)
+		react.onEvent(EV_CLEAR, function(name, payload)
+			if firstOf(name, payload) and not S.busy then
+				S.status = nil
+				clearPath()
+			end
+		end)
+		react.onEvent(EV_HEIGHT, function(name, payload)
+			if firstOf(name, payload) then changeHeight(type(payload) == "table" and payload.steps or 0) end
+		end)
+
+		react.onEvent(EV_GROUND, function(name, payload)
+			if firstOf(name, payload) then toGround() end
+		end)
+		react.onEvent(EV_MARK, function(name, payload)
+			if firstOf(name, payload) and type(payload) == "table" then toggleMark(payload.kind) end
+		end)
+
+		react.onStep(function()
+			local prm = refParam:get()
+			local active = prm.isActive == true
+			if active and not refWasActive:get() then
+				-- The toolbar fires no event for the values it starts with.
+				pcall(function()
+					for key, value in pairs(prm.getCurrentParams() or {}) do S.params[key] = value end
+				end)
+				bump()
+			end
+			refWasActive:set(active)
+			if active then
+				local ok, err = pcall(step)
+				if not ok then warn("step failed: " .. tostring(err)) end
+			end
+			if drawState:old() ~= S.draw then drawState:set(S.draw) end
+		end)
+
+		local actionFn = function()
+			local _ = drawState:old()   -- draw again after every change
+			react.onMount(function() S.layerUp = true end)
+			react.onUnmount(function()
+				S.layerUp = false
+				S.dragging, S.drag = false, nil
+			end)
+			-- What is in the way of the path lights up in this colour.
+			local mark = api.type.Vec4f.new(1, 0.15, 0.1, 0.6)
+			local children = {
+				builtin.Selector{
+					filter = function(_entity) return false end,
+					onSelect = function() return true end,
+					onProcessMouseEvent = function(e)
+						local ok, consumed = pcall(onMouse, e)
+						if not ok then
+							warn("mouse failed: " .. tostring(consumed))
+							return false
+						end
+						return consumed == true
+					end,
+					selectionColor = mark,
+					selectionOutlineColor = mark,
+					selectionOutlineColor1 = mark,
+				},
+			}
+			-- Underground view, as in the game's own track tool: the ground turns pale and see-through,
+			-- and tunnels show.
+			if S.params[KEY_UNDERGROUND] == 1 then
+				local layer = undergroundLayer()
+				if layer ~= nil then children[#children + 1] = builtin.LayerConfig{ config = layer } end
+			end
+			local inTheWay = {}
+			local preview = S.preview
+			if preview ~= nil then
+				children[#children + 1] = builtin.ProposalViewer{
+					simpleProposal = preview.proposal,
+					proposalId = preview.id,
+					entityForRefundableContext = api.engine.util.getPlayer(),
+					onCreateProposalData = function(proposalData)
+						local ok, err = pcall(takeProposalData, preview.id, proposalData)
+						if not ok then warn("preview data failed: " .. tostring(err)) end
+					end,
+				}
+				if S.info ~= nil and S.info.id == preview.id then inTheWay = S.info.entities end
+			end
+			local okBag, bag = pcall(overlay)
+			if not okBag then
+				warn("lines failed: " .. tostring(bag))
+				bag = {}
+			end
+			-- Only one EdgeRenderable per recipe: the engine asserts on more.
+			if #bag > 0 then
+				children[#children + 1] = builtin.EdgeRenderable{ edges = bag, ignoreDepth = true }
+			end
+			local okText, text, bad = pcall(tooltipText)
+			if okText and text ~= "" and constructionUi ~= nil and type(constructionUi.SimpleTooltipRecipe) == "function" then
+				local cost = nil
+				if preview ~= nil and S.info ~= nil and S.info.id == preview.id and type(S.info.costs) == "number" then
+					cost = S.info.costs
+				end
+				children[#children + 1] = builtin.ActionTooltip{
+					recipe = constructionUi.SimpleTooltipRecipe,
+					param = { message = { message = text, bad = bad }, cost = cost },
+				}
+			end
+			return builtin.ActionDescriptor{
+				tool = "track-path-planner-tool",
+				crosshair = false,
+				terrainCirclePolicy = "Never",
+				highlightedEntities = inTheWay,
+				-- No onBack: Esc is the construction menu's, as in every other tool.
+				children = children,
+			}
+		end
+
+		if not param.isActive then return nil end
+		param.setActionFn(actionFn, RECIPE)
+		return nil
+	end)
+
+	-- ---------------------------------------------------------------- toolbar
+
+	local seq = 0
+	local function fire(event, payload)
+		seq = seq + 1
+		payload = payload or {}
+		payload.seq = seq
+		pcall(function() api.gui.fireReactEvent(event, payload) end)
+	end
+
+	local function enabled()
+		return "Enabled"
+	end
+
+	local function label(text)
+		return builtin.BoxLayout{
+			orientation = builtin.type.Orientation.Horizontal,
+			children = { builtin.TextView{ meta = { class = "font-scale-body" }, text = text } },
+		}
+	end
+
+	-- The layer of the underground view; nil when the game does not offer it.
+	local undergroundConfig
+	undergroundLayer = function()
+		if undergroundConfig == nil then
+			local ok, config = pcall(function()
+				local c = api.type.LayerConfig.new()
+				c.undergroundMode = true
+				return c
+			end)
+			if not ok then
+				warn("underground view failed: " .. tostring(config))
+				undergroundConfig = false
+				return nil
+			end
+			-- The pale ground of the game's own tools; without it the view still works.
+			pcall(function()
+				local colors = api.gui.genericRep.get(api.gui.genericRep.find("::/gui/layers/layer_colors.gres")).data
+				constructionUi.makeWhiteScreen(config, colors)
+			end)
+			undergroundConfig = config
+		end
+		return undergroundConfig or nil
+	end
+
+	local function choice(key, name, tooltip, values, default, uiType)
+		return {
+			key = key,
+			name = name,
+			tooltip = tooltip,
+			values = values,
+			defaultIndex = default,
+			uiType = uiType,
+			yearFrom = 0,
+			yearTo = 0,
+			resetOnMenuClose = false,
+			location = api.type.enum.ScriptParamLocation.Toolbar,
+			onChangeFn = function(newValue)
+				fire(EV_PARAM, { key = key, value = newValue })
+			end,
+			checkEnabledFn = enabled,
+		}
+	end
+
+	local function button(key, name, tooltip, group, event, payload)
+		return {
+			key = key,
+			name = name,
+			tooltip = tooltip,
+			values = { name },
+			defaultIndex = 1,
+			hideLabel = true,
+			group = group,
+			uiType = api.type.enum.ScriptParamType.Button,
+			yearFrom = 0,
+			yearTo = 0,
+			location = api.type.enum.ScriptParamLocation.Toolbar,
+			makeCompactButtonFn = function()
+				return label(name)
+			end,
+			onChangeFn = function()
+				local copy = {}
+				for k, v in pairs(payload or {}) do copy[k] = v end
+				fire(event, copy)
+				-- A press in the toolbar takes the keyboard to the toolbar, and Esc would then only give
+				-- it back instead of closing the menu.
+				pcall(function() react.fireEvent(nil, "constructionMenuResetFocusMode") end)
+			end,
+			checkEnabledFn = enabled,
+		}
+	end
+
+	-- The bridge or tunnel choice as the game's track tool shows it: icons that open a list of the
+	-- types the year offers, with "none" first. Its value is the id of the type, -1 for none.
+	local function structure(key, rep, kind, tooltip)
+		return {
+			group = "resources",
+			key = key,
+			tooltip = tooltip,
+			defaultIndex = 2,
+			yearFrom = 0,
+			yearTo = 0,
+			location = api.type.enum.ScriptParamLocation.Toolbar,
+			hideLabel = true,
+			getFilterObjectsFn = function()
+				local objects, best = structureObjects(rep, kind)
+				return objects or {}, best
+			end,
+			resetOnDefinitionChange = false,
+			resetOnCategoryChange = false,
+			resetOnMenuClose = false,
+			onChangeFn = function(newValue)
+				fire(EV_PARAM, { key = key, value = newValue })
+			end,
+			checkEnabledFn = enabled,
+		}
+	end
+
+	local function getDefinition(constructionDefinition)
+		local types = api.type.enum.ScriptParamType
+		local trackLabels, slopeLabels = {}, {}
+		for i, text in ipairs(TRACK_LABELS) do trackLabels[i] = tr(text) end
+		for i, v in ipairs(SLOPES) do slopeLabels[i] = string.format("%.1f %%", v / 100) end
+
+		local slope = choice(KEY_SLOPE, tr("Slope limit"),
+			tr("The slope marking is green up to three quarters of this slope, yellow up to it, and red above it. It does not stop the build."),
+			slopeLabels, SLOPE_DEFAULT, types.Slider)
+		slope.numbers = SLOPES
+
+		local params = {
+			choice(KEY_TRACK, tr("Track type"), tr("The track that is built. A type that the year does not offer yet is replaced by the next simpler one."),
+				trackLabels, 2, types.Button),
+			choice(KEY_CATENARY, tr("Catenary"), tr("Build the track with catenary, where the year offers it."),
+				{ tr("No"), tr("Yes") }, 1, types.Button),
+			slope,
+		}
+		-- 1 = on, as in the game's own tools.
+		local underground = choice(KEY_UNDERGROUND, tr("Underground"), tr("Underground view: the ground turns see-through and tunnels show."),
+			{ tr("Yes"), tr("No") }, 2, types.Button)
+		underground.group = KEY_UNDERGROUND
+		underground.stepValueFn = function(value) return (value % 2) + 1 end
+		pcall(function() underground.displayMode = api.type.enum.ScriptParamDisplayMode.Horizontal end)
+		params[#params + 1] = underground
+		-- Without the game's list of types the tool takes the first bridge and tunnel by itself.
+		if menuCategoryUtil ~= nil then
+			params[#params + 1] = structure(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge", tr("Use this bridge type when needed."))
+			params[#params + 1] = structure(KEY_TUNNEL, api.res.tunnelTypeRep, "Tunnel", tr("Use this tunnel type when needed."))
+		end
+		params[#params + 1] = button("tpp_raise", tr("Raise +1 m"), tr("Raise the selected waypoint (white ring) by one metre. Or drag the small ring above it."),
+			GROUP_HEIGHT, EV_HEIGHT, { steps = 1 })
+		params[#params + 1] = button("tpp_lower", tr("Lower -1 m"), tr("Lower the selected waypoint (white ring) by one metre. Or drag the small ring above it."),
+			GROUP_HEIGHT, EV_HEIGHT, { steps = -1 })
+		params[#params + 1] = button("tpp_ground", tr("To ground"), tr("Give up the height of the selected waypoint: it is on the ground again, or on the level of its bridge or tunnel. The arrow button above the waypoint does the same."),
+			GROUP_HEIGHT, EV_GROUND)
+		params[#params + 1] = button("tpp_mark_bridge", tr("Bridge from/to here"),
+			tr("Mark the selected waypoint as the start or the end of a bridge. Between two marked waypoints the track is a level bridge, 12 m above the tracks and streets it crosses, and both waypoints sit at that height. A height you set at one of them goes for the bridge instead. The ramps are outside. Press again to take the mark off. The button left above the waypoint does the same."),
+			GROUP_MARK, EV_MARK, { kind = "bridge" })
+		params[#params + 1] = button("tpp_mark_tunnel", tr("Tunnel from/to here"),
+			tr("Mark the selected waypoint as the start or the end of a tunnel. Between two marked waypoints the track is a level tunnel, 12 m below the tracks and streets it crosses, and both waypoints sit at that depth. A height you set at one of them goes for the tunnel instead. The ramps are outside. Press again to take the mark off. The button right above the waypoint does the same."),
+			GROUP_MARK, EV_MARK, { kind = "tunnel" })
+		params[#params + 1] = button("tpp_build", tr("Build"), tr("Build the whole track in one step. If the game refuses it, nothing is built and the path stays."),
+			GROUP_ACTIONS, EV_BUILD)
+		params[#params + 1] = button("tpp_undo", tr("Undo point"), tr("Remove the last waypoint."),
+			GROUP_ACTIONS, EV_UNDO)
+		params[#params + 1] = button("tpp_clear", tr("Clear"), tr("Remove every waypoint."),
+			GROUP_ACTIONS, EV_CLEAR)
+
+		return {
+			resName = constructionDefinition,
+			name = tr("Better Track Planner"),
+			description = tr("Plan a whole line with waypoints before anything is built: click to set them, drag to move them. Bridges, fly-overs, tunnels and underpasses get their height by themselves. The preview shows the tracks, slope and speed. One click builds it all."),
+			icon = { icon = MOD .. "::/gui/better_track_planner/tool.tga" },
+			previewIcon = { icon = MOD .. "::/gui/better_track_planner/tool_preview.tga" },
+			availability = { yearFrom = 0, yearTo = 0 },
+			action = "ACTION_CUSTOM",
+			customAction = { recipe = Action, customParam = nil },
+			constructions = {},
+			categories = {},
+			params = params,
+			menuCategory = {
+				categories = {
+					{ category = "rail_tools", order = 5 },
+				},
+			},
+		}
+	end
+
+	return {
+		getDefinition = getDefinition,
+		-- Not for the game: the state of the path in words, for the tests.
+		detailText = function()
+			local ok, text = pcall(detailText)
+			return ok and text or tostring(text)
+		end,
+	}
+end
+
+function data()
+	if exports == nil then exports = make() end
+	return exports
+end
+
+return data()
