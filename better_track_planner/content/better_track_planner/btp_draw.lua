@@ -467,6 +467,45 @@ return function(B)
 				}
 			end
 		end
+		-- The guides, while the path leads to the cursor: dashed lines and arcs from the last waypoint.
+		-- The one the cursor is on is strong, the others fade the farther they are from the cursor.
+		local guides = B.leadIndex() ~= nil and S.guideAt ~= nil and S.menu == nil and F.guides(S.guideAt.x, S.guideAt.y) or nil
+		if guides ~= nil then
+			local dash = radius * 1.6
+			local fade = math.max(guides.reach * 0.3, radius * 6)
+			for _, g in ipairs(guides) do
+				local hit = S.guideHit ~= nil and S.guideHit.kind == g.kind and S.guideHit.angle == g.angle
+					and S.guideHit.radius == g.radius and S.guideHit.side == g.side
+				local alpha = hit and 0.95 or math.max(0.10, 0.55 * (1 - g.off / fade))
+				local col = api.type.Vec4f.new(1, 1, 1, alpha)
+				local width = hit and base * 0.7 or base * 0.4
+				local length = g.kind == "arc" and g.radius * g.sweep or g.length
+				local function at(s)
+					if g.kind == "line" then return g.x + g.dx * s, g.y + g.dy * s end
+					local a = s / g.radius * g.side
+					local sx, sy = g.x - g.cx, g.y - g.cy
+					return g.cx + sx * math.cos(a) - sy * math.sin(a), g.cy + sx * math.sin(a) + sy * math.cos(a)
+				end
+				local s = radius * 2.5
+				while s < length do
+					local e = math.min(s + dash, length)
+					local x0, y0 = at(s)
+					local x1, y1 = at(e)
+					local viz = lineEdge({ x0 = x0, y0 = y0, z0 = terrainZ(x0, y0), x1 = x1, y1 = y1, z1 = terrainZ(x1, y1) }, col, width)
+					if viz ~= nil then bag[#bag + 1] = viz end
+					s = e + dash * 0.8
+				end
+				-- An arc carries the speed its curve allows, near the cursor or at its far end: larger the nearer it is.
+				if g.kind == "arc" then
+					local x, y = at(g.turn ~= nil and math.min(g.turn * g.radius + radius * 4, length) or length)
+					local value, unit = shownSpeed(g.kmh)
+					speeds[#speeds + 1] = {
+						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = radius * (hit and 0.85 or (alpha > 0.2 and 0.7 or 0.55)), plate = "speed",
+						up = radius * 0.8, optional = not hit,
+					}
+				end
+			end
+		end
 		for _, hint in ipairs(S.hints) do
 			bag[#bag + 1] = ringEdge(hint.x, hint.y, hint.z, radius * 0.5, color("hint"), base * 0.6)
 		end

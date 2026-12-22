@@ -294,10 +294,15 @@ function M.plan(points, opts, heightAt)
 	for i = 1, n - 1 do
 		local a, b = pts[i], pts[i + 1]
 		local chord = len2(b.x - a.x, b.y - a.y)
+		-- How hard the curve is pulled along its two directions. With the chord's length a span that
+		-- turns is tightest in its middle; pulled by 1 / cos(turn / 4)^2 more, a span whose directions
+		-- lie alike to its chord is a circular arc, with one radius from end to end.
+		local turn = math.acos(math.max(-1, math.min(1, dirs[i].x * dirs[i + 1].x + dirs[i].y * dirs[i + 1].y)))
+		local pull = chord / math.cos(turn / 4) ^ 2
 		local sp = {
 			x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y,
-			mx0 = dirs[i].x * chord, my0 = dirs[i].y * chord,
-			mx1 = dirs[i + 1].x * chord, my1 = dirs[i + 1].y * chord,
+			mx0 = dirs[i].x * pull, my0 = dirs[i].y * pull,
+			mx1 = dirs[i + 1].x * pull, my1 = dirs[i + 1].y * pull,
 			table = { 0 },
 		}
 		local px, py = a.x, a.y

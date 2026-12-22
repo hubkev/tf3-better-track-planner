@@ -309,7 +309,7 @@ return function(B)
 			S.drag = { mode = "move", ox = (p.ex or p.x) - pos.x, oy = (p.ey or p.y) - pos.y }
 		else
 			local on = pickCurve(pos)
-			local point
+			local point, onGuide
 			if on ~= nil and on.after < #S.points and S.points[on.after].lock then
 				S.status = lockedNote()
 				redraw()
@@ -327,8 +327,24 @@ return function(B)
 				-- with its button at the last waypoint.
 				if S.lead and not S.leading and realCount() >= 1 then return end
 				point = { x = pos.x, y = pos.y }
+				-- A dock or a place beside a track goes first, then a guide.
+				local dock, beside = snapsAt(pos.x, pos.y)
+				if S.leading and dock == nil and beside == nil then
+					F.noteDirection()
+					point.x, point.y, onGuide = F.guideSnap(pos.x, pos.y)
+				end
+				-- On an arc: the path leaves the last waypoint the way it arrived there, and stays so.
+				if onGuide ~= nil and onGuide.kind == "arc" then
+					local tail = S.points[#S.points]
+					local plan = currentPlan()
+					for _, node in ipairs(plan and plan.nodes or {}) do
+						if node.waypoint == #S.points and tail.hold == nil then
+							tail.hold = { z = node.z, dx = onGuide.dx0, dy = onGuide.dy0, slope = node.slope }
+						end
+					end
+				end
 				-- The end of a straight section from a waypoint that has its direction lies on its line.
-				point.x, point.y = F.onLine(#S.points, pos.x, pos.y)
+				point.x, point.y = F.onLine(#S.points, point.x, point.y)
 				-- A new waypoint after a raised or lowered one continues at that height: a bridge stays level.
 				local last = S.points[#S.points]
 				if last ~= nil and last.z ~= nil then setHeight(point, last.z, 0.25) end
@@ -347,6 +363,15 @@ return function(B)
 			if point.follow then point.snap, point.side = nil, sideAt(point.x, point.y, true) end
 			if point.side ~= nil then point.z = nil end
 			S.drag = { mode = "move", ox = point.x - pos.x, oy = point.y - pos.y }
+			-- A section set on an arc keeps its radius: it is locked as it is set.
+			if onGuide ~= nil and onGuide.kind == "arc" then
+				S.selected = index
+				bump()
+				setLock(index - 1, true)
+				S.drag = nil
+				redraw()
+				return
+			end
 		end
 		S.selected, S.dragging = index, true
 		bump()
@@ -459,7 +484,7 @@ return function(B)
 					z = math.floor(z / HEIGHT_GRID + 0.5) * HEIGHT_GRID
 					if setHeight(p, z, GROUND_CATCH) then bump() end
 				end
-			elseif p ~= nil then
+			elseif p ~= nil and not F.held(S.selected) then
 				local pos = cursor()
 				if pos ~= nil then
 					local x, y = pos.x + drag.ox, pos.y + drag.oy

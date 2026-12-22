@@ -14,6 +14,7 @@
 --   btp_path.lua   the path: snapping, sections, crossings, the plan
 --   btp_edit.lua   working on the path: places of buttons, picking, changes
 --   btp_build.lua  the proposal to the game: build, preview, what the game refuses
+--   btp_guides.lua the lines and arcs that the end of a section snaps to while drawing
 --   btp_draw.lua   the drawing over the world
 --   btp_input.lua  texts, mouse, the step of each frame, the recipe
 --   tp_geometry.lua, tp_glyphs.lua   curves and heights (no game API), and the generated font
@@ -27,7 +28,7 @@ local function make()
 	local MODULES = "better_track_planner::/better_track_planner/btp_"
 	-- What the modules share. Each takes from it what those before it put there, and adds its own.
 	local B = {}
-	for _, name in ipairs({ "core", "path", "edit", "build", "draw", "input" }) do
+	for _, name in ipairs({ "core", "path", "guides", "edit", "build", "draw", "input" }) do
 		ug_require(MODULES .. name .. ".lua")(B)
 	end
 	local MOD, constructionUi, menuCategoryUtil = B.MOD, B.constructionUi, B.menuCategoryUtil
@@ -166,6 +167,9 @@ local function make()
 		underground.stepValueFn = function(value) return (value % 2) + 1 end
 		pcall(function() underground.displayMode = api.type.enum.ScriptParamDisplayMode.Horizontal end)
 		params[#params + 1] = underground
+		params[#params + 1] = choice(B.KEY_GUIDES, tr("Guides"),
+			tr("While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows."),
+			{ tr("Yes"), tr("No") }, 1, types.Button)
 		-- Without the game's list of types the tool takes the first bridge and tunnel by itself.
 		if menuCategoryUtil ~= nil then
 			params[#params + 1] = structure(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge", tr("Use this bridge type when needed."))
@@ -236,6 +240,11 @@ local function make()
 			if on ~= nil then B.setLock(index, on) end
 			return S.points[index] ~= nil and S.points[index].lock == true
 		end,
+		-- Not for the game: the guides for a cursor, and the guide the path to the cursor is on.
+		guides = function(x, y) return F.guides(x, y) end,
+		guideHit = function() return S.guideHit end,
+		setGuides = function(on) S.params[B.KEY_GUIDES] = on and 1 or 2 end,
+		setShape = function(index, shape) B.setShape(index, shape) end,
 		-- Not for the game: the path as it is planned.
 		plan = function() return B.currentPlan() end,
 		-- Not for the game: where the choices of the open menu are, for the tests.

@@ -69,6 +69,7 @@ return function(B)
 	local KEY_SLOPE = "tpp_slope"
 	local KEY_BRIDGE = "tpp_bridge"
 	local KEY_TUNNEL = "tpp_tunnel"
+	local KEY_GUIDES = "tpp_guides"
 	local KEY_UNDERGROUND = "undergroundMode"   -- the game's own key: its hotkey for the view finds it
 
 	local TRACK_TYPES = { "simple", "standard", "high_speed" }
@@ -493,6 +494,7 @@ return function(B)
 	B.menuCategoryUtil, B.F = menuCategoryUtil, F
 	B.debugOn, B.warn, B.say, B.tr = debugOn, warn, say, tr
 	B.EV_PARAM, B.KEY_TRACK, B.KEY_CATENARY, B.KEY_SLOPE = EV_PARAM, KEY_TRACK, KEY_CATENARY, KEY_SLOPE
+	B.KEY_GUIDES = KEY_GUIDES
 	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS
 	B.SLOPES, B.SLOPE_DEFAULT, B.BRIDGE_FROM, B.TUNNEL_FROM = SLOPES, SLOPE_DEFAULT, BRIDGE_FROM, TUNNEL_FROM
 	B.EDGE_LENGTH, B.HINT_MAX, B.STREET_GAP, B.CAMERA_PACE = EDGE_LENGTH, HINT_MAX, STREET_GAP, CAMERA_PACE

@@ -55,6 +55,11 @@ From the Mod Hub in the game, or by hand:
   one runs on in its line: several of them are one long straight, whatever their heights and
   whether they are ground, bridge or tunnel.
   A right click in the open does nothing else; Esc closes the tool.
+- **Guides** (toolbar switch, on at first): while you draw, dashed lines run from the last waypoint
+  straight on and at 45 and 90 degrees, and in curve mode arcs for the track's top speed and two
+  speeds below it, each with its speed. The next waypoint snaps to the guide it is close to; the
+  nearer a guide is to the cursor, the stronger it shows. A section set on an arc is that arc and is
+  locked, so it keeps its radius.
 - **Lock a section**: the padlock beside a section keeps it exactly as it is. Its two waypoints stay
   where they are and the path runs through them as before, whatever you change elsewhere. A click
   on the padlock takes the lock off.
@@ -119,6 +124,7 @@ git clone https://github.com/hubkev/tf3-better-track-planner.git
 | `better_track_planner/content/better_track_planner/btp_path.lua` | The path: snapping to tracks and streets, sections, crossings, the plan |
 | `better_track_planner/content/better_track_planner/btp_edit.lua` | Working on the path: places of buttons, picking, changes |
 | `better_track_planner/content/better_track_planner/btp_build.lua` | The proposal to the game: build, preview, what the game refuses |
+| `better_track_planner/content/better_track_planner/btp_guides.lua` | The guides: lines and arcs that the next waypoint snaps to while drawing |
 | `better_track_planner/content/better_track_planner/btp_draw.lua` | The drawing over the world: lines, signs, buttons, menu |
 | `better_track_planner/content/better_track_planner/btp_input.lua` | Texts at the cursor, mouse, the step of each frame, the recipe |
 | `better_track_planner/content/better_track_planner/tp_geometry.lua` | Path geometry: curves, height profile, crossings (no game API) |

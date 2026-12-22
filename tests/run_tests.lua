@@ -1370,7 +1370,7 @@ world.eye = { x = 200, y = 7400, z = 400 }
 click(0, 8000); click(300, 8000); click(450, 8150)
 local curveTip = tip()
 local slow = tonumber(string.match(curveTip, "Speed (%d+) to"))
-check(slow ~= nil and slow < 90 and string.find(curveTip, "Tightest curve", 1, true) ~= nil, "speed: a curve is slower than the straight (" .. curveTip .. ")")
+check(slow ~= nil and slow < 100 and string.find(curveTip, "Tightest curve", 1, true) ~= nil, "speed: a curve is slower than the straight (" .. curveTip .. ")")
 world.eye = { x = 0, y = -1500, z = 1500 }
 
 -- the signs face the camera: when it turns, they are drawn again without anything else changing
@@ -1799,6 +1799,101 @@ do
 	world.eye = eye
 end
 
+-- Guides: lines and arcs from the last waypoint, which the end of the section being drawn snaps to.
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.eye = { x = 400, y = 12000, z = 1500 }
+	check(byKey.tpp_guides ~= nil and byKey.tpp_guides.defaultIndex == 1, "guides: the switch is in the toolbar, on at first")
+	exports.lead(true)
+	local function leadEnd()
+		local nodes = exports.plan().nodes
+		return nodes[#nodes]
+	end
+	-- a first waypoint in the open has no direction: no guides
+	click(0, 12000)
+	world.cursor = { x = 200, y = 12050, z = 100 }; frame()
+	check(exports.guides(200, 12050) == nil, "guides: none from a first waypoint in the open")
+	click(300, 12000)
+	-- straight on, and 45 and 90 degrees to both sides; arcs to both sides for three speeds
+	world.cursor = { x = 600, y = 12003, z = 100 }; frame()
+	local list = exports.guides(600, 12003)
+	local lines, arcs, speeds = 0, 0, {}
+	for _, g in ipairs(list or {}) do
+		if g.kind == "line" then lines = lines + 1 else arcs = arcs + 1; speeds[g.kmh] = g.radius end
+	end
+	check(lines == 5 and arcs == 6 and speeds[100] ~= nil and speeds[60] ~= nil and speeds[50] ~= nil, "guides: five lines and three arcs to each side (" .. lines .. ", " .. arcs .. ")")
+	check(speeds[100] > speeds[60] and speeds[60] > speeds[50] and near(speeds[60], 114.9, 1), "guides: the arcs are as wide as their speed needs (" .. tostring(speeds[60]) .. ")")
+	-- close to the line straight on: the end is put on it
+	local hit = exports.guideHit()
+	check(hit ~= nil and hit.kind == "line" and hit.angle == 0 and near(leadEnd().y, 12000, 0.01) and near(leadEnd().x, 600, 0.01), "guides: near the line straight on, the end is on it (" .. leadEnd().y .. ")")
+	-- the nearest guide is the one with the least distance: it is drawn strongest
+	local nearest
+	for _, g in ipairs(list) do if nearest == nil or g.off < nearest.off then nearest = g end end
+	check(nearest.kind == "line" and nearest.angle == 0, "guides: the line under the cursor is the nearest")
+	-- the 45 degree line
+	world.cursor = { x = 500, y = 12197, z = 100 }; frame()
+	hit = exports.guideHit()
+	check(hit ~= nil and hit.angle == 45 and near(leadEnd().x - 300, leadEnd().y - 12000, 0.01), "guides: near the 45 degree line, the end is on it (" .. leadEnd().x .. ", " .. leadEnd().y .. ")")
+	-- in the open between the guides: the end is under the cursor
+	world.cursor = { x = 600, y = 12120, z = 100 }; frame()
+	check(exports.guideHit() == nil and near(leadEnd().x, 600, 0.01) and near(leadEnd().y, 12120, 0.01), "guides: away from them the end is under the cursor")
+	-- they are drawn, and not with the switch off
+	local with = #parts(frame()).EdgeRenderable.edges
+	exports.setGuides(false)
+	world.cursor = { x = 600, y = 12003, z = 100 }; frame()
+	check(exports.guides(600, 12003) == nil and exports.guideHit() == nil and near(leadEnd().y, 12003, 0.01), "guides: switched off, nothing snaps")
+	world.cursor = { x = 600, y = 12120, z = 100 }; frame()
+	local without = #parts(frame()).EdgeRenderable.edges
+	check(with > without + 20, "guides: they are drawn while drawing (" .. with .. " against " .. without .. ")")
+	exports.setGuides(true)
+	-- an arc: 60 degrees round the left arc of 60 km/h
+	local r = speeds[60]
+	local ax, ay = 300 + r * math.sin(math.rad(60)), 12000 + r * (1 - math.cos(math.rad(60)))
+	world.cursor = { x = ax + 1, y = ay - 1, z = 100 }; frame()
+	hit = exports.guideHit()
+	check(hit ~= nil and hit.kind == "arc" and hit.kmh == 60 and hit.side == 1, "guides: near an arc, the end is on it")
+	local function arcSpeed()
+		local plan = exports.plan()
+		local slow, tight
+		for _, edge in ipairs(plan.edges) do
+			if edge.span == 2 then
+				if slow == nil or edge.speed < slow then slow = edge.speed end
+				if tight == nil or edge.radius < tight then tight = edge.radius end
+			end
+		end
+		return slow * 3.6, tight
+	end
+	local kmh, tight = arcSpeed()
+	check(kmh >= 59.9 and kmh < 63 and tight > r * 0.985, "guides: the path to the cursor is that arc, with its speed (" .. kmh .. " km/h, " .. tight .. " m)")
+	-- set there, the section is the arc and is locked, so it keeps its radius
+	mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+	check(string.find(tip(), "3 waypoints", 1, true) ~= nil and exports.lock(2) == true and exports.leading() == true, "guides: set on an arc, the section is locked, and drawing goes on")
+	kmh, tight = arcSpeed()
+	check(kmh >= 59.9 and tight > r * 0.985, "guides: set, it is the arc (" .. kmh .. " km/h)")
+	world.cursor = { x = 700, y = 12400, z = 100 }; frame()
+	click(700, 12400)
+	kmh, tight = arcSpeed()
+	check(kmh >= 59.9 and tight > r * 0.985, "guides: and stays it when the path goes on (" .. kmh .. " km/h)")
+	-- a straight section after a straight one has its line: that one guide only
+	byKey.tpp_clear.onChangeFn(1)
+	click(0, 12000)
+	local c = exports.spanControls()
+	world.cursor = aim(c.shape1.x, c.shape1.y, c.shape1.z); frame()
+	mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+	local m = exports.menuControls()
+	world.cursor = aim(m["pick:straight"].x, m["pick:straight"].y, m["pick:straight"].z); frame()
+	mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+	world.cursor = { x = 300, y = 12000, z = 100 }; frame()
+	click(300, 12000)
+	world.cursor = { x = 600, y = 12100, z = 100 }; frame()
+	list = exports.guides(600, 12100)
+	check(list ~= nil and #list == 1 and list[1].kind == "line" and list[1].angle == 0, "guides: a straight after a straight shows its one line (" .. (list and #list or -1) .. ")")
+	exports.lead(false)
+	byKey.tpp_clear.onChangeFn(1)
+	world.eye = eye
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
@@ -1823,6 +1918,20 @@ if rawget(_G, "SCENE") then
 		click(600, 9010)
 		world.cursor = { x = 720, y = 9060, z = 100 }; frame()
 		world.cursor = aim(600, 9010, 100); frame()
+	elseif SCENE.menu ~= nil and SCENE.menu[2] == "guides" then
+		-- Drawing goes on, with the cursor in the open: the guides show.
+		exports.lead(true)
+		world.cursor = nil; frame()
+		local go = exports.pathControls().continue
+		world.cursor = aim(go.x, go.y, go.z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		local nodes = exports.plan().nodes
+		local tail = nodes[#nodes]
+		local count = 0
+		for _, node in ipairs(nodes) do if node.waypoint then count = node.waypoint end end
+		exports.setShape(count, "curve")
+		world.cursor = { x = tail.x + 150, y = tail.y + 20, z = 100 }; frame()
+		world.cursor = { x = tail.x + 150 + SCENE.menu[1], y = tail.y + SCENE.menu[1], z = 100 }; frame()
 	elseif SCENE.menu ~= nil and SCENE.menu[2] == "lock" then
 		-- A locked section: only its lock beside it.
 		exports.lock(SCENE.menu[1], true)

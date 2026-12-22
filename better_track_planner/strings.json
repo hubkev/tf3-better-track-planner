@@ -95,7 +95,9 @@
         "Click: choose the shape of the section you draw next.": "Click: choose the shape of the section you draw next.",
         "Click: lock this section. It stays as it is, whatever else you change.": "Click: lock this section. It stays as it is, whatever else you change.",
         "Click: take the lock off this section.": "Click: take the lock off this section.",
-        "Locked: take the lock off the section to change this.": "Locked: take the lock off the section to change this."
+        "Locked: take the lock off the section to change this.": "Locked: take the lock off the section to change this.",
+        "Guides": "Guides",
+        "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -193,6 +195,8 @@
         "Click: choose the shape of the section you draw next.": "Klick: Form des Abschnitts wählen, den du als Nächstes zeichnest.",
         "Click: lock this section. It stays as it is, whatever else you change.": "Klick: diesen Abschnitt sperren. Er bleibt, wie er ist, egal was du sonst änderst.",
         "Click: take the lock off this section.": "Klick: Sperre dieses Abschnitts aufheben.",
-        "Locked: take the lock off the section to change this.": "Gesperrt: Hebe die Sperre des Abschnitts auf, um das zu ändern."
+        "Locked: take the lock off the section to change this.": "Gesperrt: Hebe die Sperre des Abschnitts auf, um das zu ändern.",
+        "Guides": "Hilfslinien",
+        "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "Beim Zeichnen: Linien und Bögen ab dem letzten Wegpunkt, an denen der nächste einrastet. An den Bögen steht die Geschwindigkeit, die ihre Kurve erlaubt."
     }
 }

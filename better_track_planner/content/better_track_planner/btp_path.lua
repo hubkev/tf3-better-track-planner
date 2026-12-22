@@ -352,6 +352,12 @@ return function(B)
 			if p.hold ~= nil then
 				g.z, g.dir, g.slope, g.auto = p.hold.z, { x = p.hold.dx, y = p.hold.dy }, p.hold.slope, false
 			end
+			-- The path to the cursor on an arc of the guides: it leaves the last waypoint the way the
+			-- path arrived there, as the arc does.
+			local after = S.points[i + 1]
+			if after ~= nil and after.lead and after.onArc and g.dir == nil and p.inDir ~= nil then
+				g.dir = { x = p.inDir.dx, y = p.inDir.dy }
+			end
 			out[#out + 1] = g
 			for _, via in ipairs(following[i] ~= nil and following[i].vias or {}) do out[#out + 1] = via end
 		end

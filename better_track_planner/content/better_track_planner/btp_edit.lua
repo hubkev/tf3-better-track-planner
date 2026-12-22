@@ -313,6 +313,7 @@ return function(B)
 		local i = leadIndex()
 		local p = i and S.points[i]
 		if p == nil then
+			F.noteDirection()
 			p = { lead = true }
 			S.points[#S.points + 1] = p
 		elseif math.abs(pos.x - p.askX) <= 0.2 and math.abs(pos.y - p.askY) <= 0.2 then
@@ -320,7 +321,13 @@ return function(B)
 		end
 		-- asked for under the cursor; a straight section may put it elsewhere
 		p.askX, p.askY = pos.x, pos.y
-		p.x, p.y = F.onLine(#S.points - 1, pos.x, pos.y)
+		-- A dock or a place beside a track goes first, then a guide, then the line of a straight section.
+		local x, y, hit = pos.x, pos.y, nil
+		local snap, side = snapsAt(x, y)
+		if snap == nil and side == nil then x, y, hit = F.guideSnap(x, y) end
+		S.guideAt, S.guideHit = { x = pos.x, y = pos.y }, hit
+		p.onArc = hit ~= nil and hit.kind == "arc" or nil
+		p.x, p.y = F.onLine(#S.points - 1, x, y)
 		p.z = nil
 		local last = S.points[#S.points - 1]
 		if last ~= nil and last.z ~= nil then setHeight(p, last.z, 0.25) end
