@@ -334,6 +334,17 @@ for _, p in ipairs(def.params) do
 	end
 	check(p.location == "Toolbar" and p.checkEnabledFn() == "Enabled", "param " .. p.key .. ": toolbar, enabled")
 end
+-- The toolbar holds settings only: heights, building and dropping are done at the path.
+for _, key in ipairs({ "tpp_raise", "tpp_lower", "tpp_ground", "tpp_build", "tpp_undo", "tpp_clear", "tpp_mark_bridge", "tpp_mark_tunnel" }) do
+	check(byKey[key] == nil, "toolbar: no button " .. key)
+end
+-- The tests reach those actions without the mouse, under their old names.
+byKey.tpp_raise = { onChangeFn = function() exports.actions.raise(1) end }
+byKey.tpp_lower = { onChangeFn = function() exports.actions.raise(-1) end }
+byKey.tpp_ground = { onChangeFn = function() exports.actions.ground() end }
+byKey.tpp_build = { onChangeFn = function() exports.actions.build() end }
+byKey.tpp_undo = { onChangeFn = function() exports.actions.undo() end }
+byKey.tpp_clear = { onChangeFn = function() exports.actions.clear() end }
 do
 	local objects, best = byKey.tpp_bridge.getFilterObjectsFn()
 	check(#objects == 3 and objects[1].id == -1 and objects[2].name == "trestle" and objects[3].name == "stone", "bridge choice: none, then the rail bridges of the year")

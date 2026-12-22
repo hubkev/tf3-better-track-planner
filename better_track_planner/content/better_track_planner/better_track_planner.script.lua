@@ -67,11 +67,6 @@ local function make()
 
 	-- Events from the toolbar to the recipe.
 	local EV_PARAM = "TrackPathPlanner.param"
-	local EV_BUILD = "TrackPathPlanner.build"
-	local EV_UNDO = "TrackPathPlanner.undo"
-	local EV_CLEAR = "TrackPathPlanner.clear"
-	local EV_HEIGHT = "TrackPathPlanner.height"
-	local EV_GROUND = "TrackPathPlanner.ground"
 
 	-- Toolbar keys.
 	local KEY_TRACK = "tpp_track"
@@ -81,8 +76,6 @@ local function make()
 	local KEY_TUNNEL = "tpp_tunnel"
 	local KEY_UNDERGROUND = "undergroundMode"   -- the game's own key: its hotkey for the view finds it
 	local undergroundLayer
-	local GROUP_ACTIONS = "tpp-actions"
-	local GROUP_HEIGHT = "tpp-height"
 
 	local TRACK_TYPES = { "simple", "standard", "high_speed" }
 	local TRACK_LABELS = { "Simple track", "Standard track", "High-speed track" }
@@ -136,7 +129,6 @@ local function make()
 		busy = false,     -- a build command is under way
 		busySince = 0,
 		layerUp = false,
-		seen = {},        -- last event number by event name
 		rmb = nil,        -- screen position of the right button press
 		lastRemove = -1,
 		plan = nil, planVersion = -1,
@@ -1839,14 +1831,6 @@ local function make()
 		refreshPreview()
 	end
 
-	-- A toolbar event reaches every mounted instance. `seq` lets only the first one act.
-	local function firstOf(name, payload)
-		local seq = type(payload) == "table" and payload.seq or nil
-		if seq ~= nil and S.seen[name] == seq then return false end
-		S.seen[name] = seq
-		return true
-	end
-
 	local Action = react.RegisterRecipe(RECIPE, function(param)
 		-- All hooks first, in a fixed order. The isActive gate comes after them.
 		local drawState = react.useState(S.draw)
@@ -1859,26 +1843,6 @@ local function make()
 			S.params[payload.key] = payload.value
 			bump()
 		end)
-		react.onEvent(EV_BUILD, function(name, payload)
-			if firstOf(name, payload) then build() end
-		end)
-		react.onEvent(EV_UNDO, function(name, payload)
-			if firstOf(name, payload) then removePoint(nil) end
-		end)
-		react.onEvent(EV_CLEAR, function(name, payload)
-			if firstOf(name, payload) and not S.busy then
-				S.status = nil
-				clearPath()
-			end
-		end)
-		react.onEvent(EV_HEIGHT, function(name, payload)
-			if firstOf(name, payload) then changeHeight(type(payload) == "table" and payload.steps or 0) end
-		end)
-
-		react.onEvent(EV_GROUND, function(name, payload)
-			if firstOf(name, payload) then toGround() end
-		end)
-
 		react.onStep(function()
 			local prm = refParam:get()
 			local active = prm.isActive == true
@@ -1980,23 +1944,12 @@ local function make()
 
 	-- ---------------------------------------------------------------- toolbar
 
-	local seq = 0
 	local function fire(event, payload)
-		seq = seq + 1
-		payload = payload or {}
-		payload.seq = seq
-		pcall(function() api.gui.fireReactEvent(event, payload) end)
+		pcall(function() api.gui.fireReactEvent(event, payload or {}) end)
 	end
 
 	local function enabled()
 		return "Enabled"
-	end
-
-	local function label(text)
-		return builtin.BoxLayout{
-			orientation = builtin.type.Orientation.Horizontal,
-			children = { builtin.TextView{ meta = { class = "font-scale-body" }, text = text } },
-		}
 	end
 
 	-- The layer of the underground view; nil when the game does not offer it.
@@ -2037,34 +1990,6 @@ local function make()
 			location = api.type.enum.ScriptParamLocation.Toolbar,
 			onChangeFn = function(newValue)
 				fire(EV_PARAM, { key = key, value = newValue })
-			end,
-			checkEnabledFn = enabled,
-		}
-	end
-
-	local function button(key, name, tooltip, group, event, payload)
-		return {
-			key = key,
-			name = name,
-			tooltip = tooltip,
-			values = { name },
-			defaultIndex = 1,
-			hideLabel = true,
-			group = group,
-			uiType = api.type.enum.ScriptParamType.Button,
-			yearFrom = 0,
-			yearTo = 0,
-			location = api.type.enum.ScriptParamLocation.Toolbar,
-			makeCompactButtonFn = function()
-				return label(name)
-			end,
-			onChangeFn = function()
-				local copy = {}
-				for k, v in pairs(payload or {}) do copy[k] = v end
-				fire(event, copy)
-				-- A press in the toolbar takes the keyboard to the toolbar, and Esc would then only give
-				-- it back instead of closing the menu.
-				pcall(function() react.fireEvent(nil, "constructionMenuResetFocusMode") end)
 			end,
 			checkEnabledFn = enabled,
 		}
@@ -2126,18 +2051,7 @@ local function make()
 			params[#params + 1] = structure(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge", tr("Use this bridge type when needed."))
 			params[#params + 1] = structure(KEY_TUNNEL, api.res.tunnelTypeRep, "Tunnel", tr("Use this tunnel type when needed."))
 		end
-		params[#params + 1] = button("tpp_raise", tr("Raise +1 m"), tr("Raise the selected waypoint (white ring) by one metre. Or drag the arrow above it."),
-			GROUP_HEIGHT, EV_HEIGHT, { steps = 1 })
-		params[#params + 1] = button("tpp_lower", tr("Lower -1 m"), tr("Lower the selected waypoint (white ring) by one metre. Or drag the arrow above it."),
-			GROUP_HEIGHT, EV_HEIGHT, { steps = -1 })
-		params[#params + 1] = button("tpp_ground", tr("To ground"), tr("Give up the height of the selected waypoint: it is on the ground again, or on the level of its bridge or tunnel. The button right of the height arrow does the same."),
-			GROUP_HEIGHT, EV_GROUND)
-		params[#params + 1] = button("tpp_build", tr("Build"), tr("Build the whole track in one step. If the game refuses it, nothing is built and the path stays."),
-			GROUP_ACTIONS, EV_BUILD)
-		params[#params + 1] = button("tpp_undo", tr("Undo point"), tr("Remove the last waypoint."),
-			GROUP_ACTIONS, EV_UNDO)
-		params[#params + 1] = button("tpp_clear", tr("Clear"), tr("Remove every waypoint."),
-			GROUP_ACTIONS, EV_CLEAR)
+		-- Nothing else is in the toolbar: heights, sections, building and dropping are done on the path.
 
 		return {
 			resName = constructionDefinition,
@@ -2161,6 +2075,19 @@ local function make()
 
 	return {
 		getDefinition = getDefinition,
+		-- Not for the game: what the tests do without the mouse.
+		actions = {
+			raise = function(steps) changeHeight(steps or 1) end,
+			ground = function() toGround() end,
+			build = function() build() end,
+			undo = function() removePoint(nil) end,
+			clear = function()
+				if not S.busy then
+					S.status = nil
+					clearPath()
+				end
+			end,
+		},
 		-- Not for the game: where the buttons of the sections are, for the tests.
 		spanControls = function()
 			local ok, controls = pcall(spanControlsAt)
