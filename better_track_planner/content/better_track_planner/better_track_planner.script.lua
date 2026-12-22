@@ -947,20 +947,42 @@ local function make()
 		if p.follow or canFollow(menu.index) then choices[3] = "parallel" end
 		return choices, p.follow and "parallel" or (p.straight and "straight" or "curve")
 	end
-	-- Where the choices of the open menu are: { ["pick:bridge"] = place, ... }, their names in order,
-	-- and the choice that is in force.
+	-- The open menu as it stands on the screen: a list that starts on the button and runs downwards,
+	-- one row for each choice with its picture and its name.
+	-- { b (the board it is on), choices, current, labels, half (half a picture), row (height of a
+	-- row), text (height of a digit of the writing), left, right, top, bottom (its edges on the board) }.
+	local menuLayout
+	-- Where the pictures of the open menu's choices are: { ["pick:bridge"] = place, ... }, their names
+	-- in order, and the choice that is in force.
 	local function menuControlsAt()
-		local choices, current = menuChoices()
-		if choices == nil then return nil end
-		local base = (spanControlsAt() or {})[S.menu.name]
-		if base == nil then return nil end
-		local step = markerRadius() * SPAN_BUTTON * 2.1
-		local out, order = {}, {}
-		for k, name in ipairs(choices) do
-			out[PICK .. name] = onBoard(base.x, base.y, base.z, (k - 1) * step, 0)
-			order[k] = name
+		local layout = menuLayout()
+		if layout == nil then return nil end
+		local b = layout.b
+		local out = {}
+		for k, name in ipairs(layout.choices) do
+			local v = -(k - 1) * layout.row
+			out[PICK .. name] = { x = b.x + b.ux * v, y = b.y + b.uy * v, z = b.z + b.uz * v }
 		end
-		return out, order, current
+		return out, layout.choices, layout.current
+	end
+
+	-- The choice of the open menu that the line of sight is on: anywhere in its row, picture or name.
+	local function menuUnder(ray)
+		local layout = menuLayout()
+		if layout == nil then return nil end
+		local b = layout.b
+		-- Where the line of sight meets the board: `u` to the right and `v` up from its middle.
+		local nx, ny, nz = b.ry * b.uz, -b.rx * b.uz, b.rx * b.uy - b.ry * b.ux
+		local along = ray.dx * nx + ray.dy * ny + ray.dz * nz
+		if math.abs(along) < 1e-9 then return nil end
+		local t = ((b.x - ray.ox) * nx + (b.y - ray.oy) * ny + (b.z - ray.oz) * nz) / along
+		if t <= 0 then return nil end
+		local px, py, pz = ray.ox + ray.dx * t - b.x, ray.oy + ray.dy * t - b.y, ray.oz + ray.dz * t - b.z
+		local u, v = px * b.rx + py * b.ry, px * b.ux + py * b.uy + pz * b.uz
+		if u < layout.left or u > layout.right or v > layout.top or v < layout.bottom then return nil end
+		local k = math.floor(-v / layout.row + 0.5) + 1
+		if k < 1 then k = 1 elseif k > #layout.choices then k = #layout.choices end
+		return PICK .. layout.choices[k]
 	end
 
 	-- The two buttons below the last waypoint, side by side on the screen: build the path (left), drop
@@ -1595,6 +1617,33 @@ local function make()
 		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up }
 	end
 
+	menuLayout = function()
+		local choices, current = menuChoices()
+		if choices == nil then return nil end
+		local base = (spanControlsAt() or {})[S.menu.name]
+		if base == nil then return nil end
+		S.cam = cameraBasis()
+		local half = markerRadius() * SPAN_BUTTON * 0.95
+		local names = {
+			ground = tr("Ground"), bridge = tr("Bridge"), tunnel = tr("Tunnel"),
+			curve = tr("Curve"), straight = tr("Straight"), parallel = tr("Parallel"),
+		}
+		local layout = {
+			b = board(base.x, base.y, base.z), choices = choices, current = current, labels = {},
+			half = half, row = half * 2.2, text = half * 0.8,
+		}
+		local widest = 0
+		for k, name in ipairs(choices) do
+			layout.labels[k] = names[name]
+			widest = math.max(widest, glyphs.width(names[name]) * layout.text)
+		end
+		local pad = half * 0.2
+		layout.left, layout.top = -half - pad, half + pad
+		layout.right = half + half * 0.45 + widest + half * 0.5
+		layout.bottom = -(#choices - 1) * layout.row - half - pad
+		return layout
+	end
+
 	onBoard = function(x, y, z, right, up)
 		S.cam = cameraBasis()
 		local b = board(x, y, z)
@@ -1631,6 +1680,7 @@ local function make()
 		dark = { 0.07, 0.09, 0.13, SIGN_ALPHA },
 		panel = { 0.07, 0.09, 0.13, BUTTON_ALPHA },
 		menu = { 0.03, 0.04, 0.06, 0.92 },
+		lit = { 0.26, 0.34, 0.46, 0.95 },
 		speed = { 0.14, 0.36, 0.62, SIGN_ALPHA },
 		green = { 0.08, 0.42, 0.18, SIGN_ALPHA },
 		yellow = { 0.66, 0.48, 0.04, SIGN_ALPHA },
@@ -1649,6 +1699,24 @@ local function make()
 	-- The unit of a sign is written smaller than its number, a little apart from it.
 	local UNIT_SIZE, UNIT_GAP = 0.62, 0.22
 
+	-- Writes a word on a board: its left edge at u, its foot at v, a digit `height` high.
+	local function writeText(bag, b, word, u, v, height, col)
+		-- Columns side by side overlap by a hair, so no gap shows between them.
+		local seam = height * 0.004
+		for ch in glyphs.chars(word) do
+			local g = glyphs.font[ch]
+			if g ~= nil then
+				-- Each character is filled columns: see tp_glyphs.lua.
+				for _, run in ipairs(g.runs) do
+					boardPlate(bag, b, u + run[1] * height, v + run[2] * height, u + run[3] * height + seam, v + run[4] * height, col)
+				end
+				u = u + (g.width + glyphs.GAP) * height
+			elseif ch == " " then
+				u = u + (glyphs.BLANK + glyphs.GAP) * height
+			end
+		end
+	end
+
 	-- The width of a sign's writing: its number and, if it has one, its unit.
 	local function signWidth(text, unit, size)
 		local width = glyphs.width(text) * size
@@ -1664,22 +1732,8 @@ local function make()
 		local pad = size * 0.3
 		boardPlate(bag, b, left - pad, up - pad, left + signWidth(text, unit, size) + pad, up + size + pad, plateColor(plate))
 		local white = color("label")
-		local function write(word, ox, height)
-			-- Columns side by side overlap by a hair, so no gap shows between them.
-			local seam = height * 0.004
-			for i = 1, #word do
-				local g = glyphs.font[string.sub(word, i, i)]
-				if g ~= nil then
-					-- Each character is filled columns: see tp_glyphs.lua.
-					for _, run in ipairs(g.runs) do
-						boardPlate(bag, b, ox + run[1] * height, up + run[2] * height, ox + run[3] * height + seam, up + run[4] * height, white)
-					end
-					ox = ox + (g.width + glyphs.GAP) * height
-				end
-			end
-		end
-		write(text, left, size)
-		if unit ~= nil then write(unit, left + (glyphs.width(text) + UNIT_GAP) * size, size * UNIT_SIZE) end
+		writeText(bag, b, text, left, up, size, white)
+		if unit ~= nil then writeText(bag, b, unit, left + (glyphs.width(text) + UNIT_GAP) * size, up, size * UNIT_SIZE, white) end
 	end
 
 	-- Where a rectangle on the board at a place is on the screen, as angles from the middle of the
@@ -1917,17 +1971,20 @@ local function make()
 		placeSigns(bag, slopes, taken)
 		placeSigns(bag, speeds, taken)
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
-		-- The open menu over everything: its choices in a row, the one in force in its colour.
-		local places, order, current = menuControlsAt()
-		if places ~= nil then
-			local size = radius * SPAN_BUTTON
-			local first, last = places[PICK .. order[1]], places[PICK .. order[#order]]
-			local b = board(first.x, first.y, first.z)
-			local reach = size * 0.95 + radius * 0.25
-			boardPlate(bag, b, -reach, -reach, (#order - 1) * size * 2.1 + reach, reach, plateColor("menu"))
-			for _, name in ipairs(order) do
-				local tint = menu.what == "shape" and "shape" or nil
-				buttonEdges(bag, name, places[PICK .. name], name == current, size, tint, nil, PICK .. name)
+		-- The open menu over everything: a list of its choices, each with its picture and its name. The
+		-- one in force has its colour, the one under the cursor is lit.
+		local layout = menuLayout()
+		if layout ~= nil then
+			local b = layout.b
+			boardPlate(bag, b, layout.left, layout.bottom, layout.right, layout.top, plateColor("menu"))
+			for k, name in ipairs(layout.choices) do
+				local v = -(k - 1) * layout.row
+				if S.over == PICK .. name then
+					boardPlate(bag, b, layout.left, v - layout.row / 2, layout.right, v + layout.row / 2, plateColor("lit"))
+				end
+				local place = { x = b.x + b.ux * v, y = b.y + b.uy * v, z = b.z + b.uz * v }
+				buttonEdges(bag, name, place, name == layout.current, radius * SPAN_BUTTON, menu.what == "shape" and "shape" or nil, nil, "")
+				writeText(bag, b, layout.labels[k], layout.half * 1.45, v - layout.text * 0.36, layout.text, color("label"))
 			end
 		end
 		return bag
@@ -1941,7 +1998,7 @@ local function make()
 		local control, controlAngle
 		if ray ~= nil and S.menu ~= nil then
 			-- The open menu lies over whatever is behind it.
-			local choice = controlUnder(menuControlsAt() or {}, ray, PICK_ANGLE * 0.6, markerRadius())
+			local choice = menuUnder(ray)
 			if choice ~= nil then return choice, nil end
 		end
 		if ray ~= nil then

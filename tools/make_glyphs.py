@@ -4,12 +4,14 @@ and the pictures of the buttons, as filled columns.
 The overlay of the mod can only draw lines. A wide, short upright line is a filled rectangle, so a
 shape is cut into narrow columns, and each column into the runs that are filled.
 
-  digits  rendered from a font file (default: Carlito Bold, SIL Open Font License 1.1)
+  writing rendered from a font file (default: Carlito Bold, SIL Open Font License 1.1): the digits
+          and units of the signs, and every letter of the menu's words in strings.json
   icons   read from tools/icons/<name>.png: what is opaque is drawn, in the colour of the button
 
 Needs Python 3 and Pillow. Usage: python tools/make_glyphs.py [path to a .ttf]
 """
 import glob
+import json
 import os
 import sys
 
@@ -18,6 +20,9 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "better_track_planner", "content", "better_track_planner", "tp_glyphs.lua")
 CHARS = "0123456789+-.%kmhpft/"
+# The words of the menus: every letter of them, in every language of strings.json, gets a shape.
+WORDS = ["Ground", "Bridge", "Tunnel", "Curve", "Straight", "Parallel"]
+STRINGS = os.path.join(HERE, "..", "better_track_planner", "strings.json")
 FONT_COLUMN = 0.04   # width of a column of a character, in heights of a digit
 ICON_COLUMNS = 30    # columns across a picture
 GAP = 0.10           # room between two characters, in heights of a digit
@@ -66,8 +71,15 @@ def digits(path):
     # The height of a digit is the unit, its foot is v = 0.
     left, top, right, bottom = font.getbbox("0")
     base, height = bottom, float(bottom - top)
+    chars = list(CHARS)
+    with open(STRINGS, encoding="utf-8") as f:
+        for language in json.load(f).values():
+            for word in WORDS:
+                for ch in language.get(word, word):
+                    if ch not in chars and not ch.isspace():
+                        chars.append(ch)
     out = {}
-    for ch in CHARS:
+    for ch in chars:
         advance = font.getlength(ch)
         mask = Image.new("L", (int(advance) + size, size * 2), 0)
         ImageDraw.Draw(mask).text((size // 4, 0), ch, font=font, fill=255)
@@ -130,12 +142,22 @@ def main():
         lines.append("M.icons.%s = { runs = %s }" % (name, lua_runs(runs)))
     lines += [
         "",
-        "-- The width of a text in heights of a digit.",
+        "-- The characters of a text, one by one. A text is UTF-8: a letter can be more than one byte.",
+        "function M.chars(text)",
+        '\treturn string.gmatch(text, "[%z\\1-\\127\\194-\\244][\\128-\\191]*")',
+        "end",
+        "",
+        "-- The width of a text in heights of a digit. A blank is a third of a digit high, wide.",
+        "M.BLANK = 0.3",
         "function M.width(text)",
-        "\tlocal w = 0",
-        "\tfor i = 1, #text do",
-        "\t\tlocal g = M.font[string.sub(text, i, i)]",
-        "\t\tif g ~= nil then w = w + g.width + (i > 1 and M.GAP or 0) end",
+        "\tlocal w, first = 0, true",
+        "\tfor ch in M.chars(text) do",
+        "\t\tlocal g = M.font[ch]",
+        '\t\tlocal width = g ~= nil and g.width or (ch == " " and M.BLANK or nil)',
+        "\t\tif width ~= nil then",
+        "\t\t\tw = w + width + (first and 0 or M.GAP)",
+        "\t\t\tfirst = false",
+        "\t\tend",
         "\tend",
         "\treturn w",
         "end",

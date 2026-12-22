@@ -45,7 +45,7 @@ From the Mod Hub in the game, or by hand:
 - Right click on a waypoint: remove it.
 - Above the selected waypoint: height handle (drag) | back to the ground.
 - Beside the middle of each section: its two buttons. Move the cursor onto one and its choices
-  open in a row. The left one makes the section ground, bridge or tunnel; neighbouring sections
+  open as a list, each with its name. The left one makes the section ground, bridge or tunnel; neighbouring sections
   of one kind are one bridge or tunnel. The right one makes it a curve or straight.
 - Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from
   it, at the track's height. Where both ends of a section are beside the same run of track, on
@@ -133,7 +133,9 @@ python tools/make_glyphs.py [path to a .ttf]
 ```
 
 The icons come from `tools/icons/<name>.png` (256 x 256, opaque where the icon is; the colour
-comes from the button). The digits are rendered from a font file, by default Carlito Bold.
+comes from the button). The writing is rendered from a font file, by default Carlito Bold: the
+digits and units of the signs, and the letters of the menu's words in every language of
+`strings.json`. Run the tool again after changing those words.
 
 ### Publish
 

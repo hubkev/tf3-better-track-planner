@@ -700,7 +700,15 @@ check(hint() == "Ground: the track lies on the terrain.", "menu: the cursor on t
 local offered = exports.menuControls()
 check(offered["pick:ground"] ~= nil and offered["pick:bridge"] ~= nil and offered["pick:tunnel"] ~= nil, "menu: ground, bridge and tunnel are on offer")
 local kinds = exports.spanControls()
-check(near(offered["pick:ground"].x, kinds.span1.x, 1e-6) and near(offered["pick:ground"].z, offered["pick:tunnel"].z, 1e-6), "menu: the row starts on the button and is level")
+check(near(offered["pick:ground"].x, kinds.span1.x, 1e-6) and near(offered["pick:ground"].z, kinds.span1.z, 1e-6), "menu: the list starts on the button")
+check(offered["pick:bridge"].z < offered["pick:ground"].z and offered["pick:tunnel"].z < offered["pick:bridge"].z, "menu: and runs downwards, one row for each choice")
+-- a row is taken anywhere along it, on its name as well as on its picture
+do
+	local row = offered["pick:tunnel"]
+	world.cursor = aim(row.x + 12, row.y, row.z)
+	check(hint() == "Tunnel: level, below everything it crosses.", "menu: the name of a choice is part of its row (" .. hint() .. ")")
+	hover(1, "span")
+end
 local lit = drawn()
 world.cursor = { x = 300, y = 2300, z = 100 }
 check(string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
