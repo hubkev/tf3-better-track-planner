@@ -42,9 +42,26 @@ local function make()
 	-- street still named the street that was taken out. See junctionSettings in makeProposal.)
 	local LEVEL_CROSSINGS = true
 	local LOG_KEY, LOG_ON = "btp_log", 2   -- mod.json param; settings reach scripts as 1-based indices
+	-- Lua allows 200 local names in one function, and this one is close: later additions live in tables.
+	local N = { KEY = "btp_native", asked = false, on = false }   -- the trial of the game's own UI on the path (mod.json param)
+	local D = {}                                                    -- what only the debug log uses
 	local warned = {}
 
 	-- Read on every use: it is only asked when there is a line to write, which is rare.
+	-- The trial: with the mod setting on, the buttons at the end of the path and the signs for speed
+	-- and slope are the game's own buttons and labels, set on the screen where their places in the
+	-- world show, instead of being drawn from lines. Read once: a setting changes only with a reload.
+	local function nativeUi()
+		if not N.asked then
+			N.asked = true
+			pcall(function()
+				local mine = api.engine.config.getModParams()[MOD]
+				N.on = mine ~= nil and mine[N.KEY] == 2
+			end)
+		end
+		return N.on
+	end
+
 	local function debugOn()
 		local ok, on = pcall(function()
 			local mine = api.engine.config.getModParams()[MOD]
@@ -1179,6 +1196,8 @@ local function make()
 		local count = realCount()
 		local p = S.points[count]
 		if p == nil or p.ex == nil then return nil end
+		-- In the trial these are the game's own buttons (nativeItems).
+		if nativeUi() then return nil end
 		local r = markerRadius()
 		local out = {}
 		if plan ~= nil and #plan.edges > 0 and count >= 2 then
@@ -1869,7 +1888,7 @@ local function make()
 
 	-- For the debug log: the streets and tracks around (x, y) as the game holds them, edge by edge,
 	-- with their nodes. To see how the game's own tool lays something out, e.g. a level crossing.
-	local function dumpAround(x, y, radius)
+	function D.dump(x, y, radius)
 		local ok, err = pcall(function()
 			local nodes, order = {}, {}
 			local function f(v) return string.format("%.2f,%.2f,%.2f", v.x, v.y, v.z) end
@@ -1909,7 +1928,7 @@ local function make()
 	-- For the debug log, to find out why the game refuses a crossing: the path as it stands is put
 	-- to the game's check (nothing is built) in several ways that each leave out or change one thing,
 	-- and each verdict is written down.
-	local function crossingTrials()
+	function D.trials()
 		local proposals = api.engine.util.proposal
 		local plan = currentPlan()
 		if not (proposals ~= nil and proposals.makeProposalData ~= nil) or plan == nil or #(plan.levelCrossings or {}) == 0 then return end
@@ -2676,8 +2695,12 @@ local function make()
 			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end
 		placeSigns(bag, heights, taken)
-		placeSigns(bag, slopes, taken)
-		placeSigns(bag, speeds, taken)
+		if nativeUi() then
+			S.nativeSigns = { slopes, speeds }
+		else
+			placeSigns(bag, slopes, taken)
+			placeSigns(bag, speeds, taken)
+		end
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
 		-- The open menu over everything: a list of its choices, each with its picture and its name. The
 		-- one in force has its colour, the one under the cursor is lit.
@@ -3047,10 +3070,10 @@ local function make()
 					S.dumpAt = os.clock()
 					local pos = cursor()
 					if pos ~= nil and pickPoint(pos) == nil then
-						dumpAround(pos.x, pos.y, 60)
+						D.dump(pos.x, pos.y, 60)
 						-- and, with a crossing in the path that the game refuses, the trials on it
 						if S.info ~= nil and #S.info.messages > 0 then
-							local ok, err = pcall(crossingTrials)
+							local ok, err = pcall(D.trials)
 							if not ok then warn("trials failed: " .. tostring(err)) end
 						end
 					end
@@ -3072,12 +3095,13 @@ local function make()
 		-- turned, moved or zoomed, they are drawn again, at most CAMERA_PACE apart.
 		if #S.points > 0 then
 			local now = os.clock()
-			if now - (S.camAt or 0) >= CAMERA_PACE then
+			if nativeUi() or now - (S.camAt or 0) >= CAMERA_PACE then
 				local cam = cameraBasis()
 				local seen = S.camSeen
 				if cam ~= nil then
 					local size = markerRadius()
 					local moved = seen == nil
+						or (nativeUi() and (cam.ex ~= seen.ex or cam.ey ~= seen.ey or cam.ez ~= seen.ez or cam.fx ~= seen.fx or cam.fy ~= seen.fy or cam.sin ~= seen.sin))
 						or cam.fx * seen.fx + cam.fy * seen.fy < 0.9994
 						or math.abs(cam.sin - seen.sin) > 0.02
 						or math.abs(size - seen.size) > seen.size * 0.03
@@ -3161,6 +3185,104 @@ local function make()
 		refreshHints()
 		refreshPreview()
 	end
+
+	-- The trial's items: what stands where on the screen. Each { key, h, v (its place as a share of
+	-- the screen's width and height), text, tooltip, onClick (a button) or plate (a sign) }.
+	-- The game gives the place on the screen of a place in the world (world2Screen); which way its y
+	-- runs is found by asking for a place above another.
+	function N.items()
+		local items = {}
+		local camera = api.gui.camera
+		local size = camera.getSize()
+		local width, height = size.x or size[1], size.y or size[2]
+		if not (type(width) == "number" and type(height) == "number" and width > 0 and height > 0) then return items end
+		local function screen(x, y, z)
+			local q = camera.world2Screen(vec3(x, y, z))
+			return q.x or q[1], q.y or q[2]
+		end
+		local fromTop
+		local function place(x, y, z)
+			local sx, sy = screen(x, y, z)
+			if fromTop == nil then
+				local _, above = screen(x, y, z + 50)
+				fromTop = above <= sy
+			end
+			if not fromTop then sy = height - sy end
+			if sx < 0 or sx > width or sy < 0 or sy > height then return nil end
+			return sx / width, sy / height
+		end
+		local radius = markerRadius()
+		for kind, signs in ipairs(S.nativeSigns or {}) do
+			for k, sg in ipairs(signs) do
+				-- slope signs a little below the place, speed signs a little above, so the two stand apart
+				local h, v = place(sg.x, sg.y, sg.z + radius * (kind == 1 and 0.4 or 2.2))
+				if h ~= nil then
+					items[#items + 1] = { key = "sign" .. kind .. "_" .. k, h = h, v = v, text = sg.text .. (sg.unit and (" " .. sg.unit) or ""), plate = sg.plate }
+				end
+			end
+		end
+		local count = realCount()
+		local p = S.points[count]
+		local plan = currentPlan()
+		if p ~= nil and p.ex ~= nil and not S.busy then
+			local h, v = place(p.ex, p.ey, p.ez)
+			if h ~= nil then
+				-- one row below the waypoint: build | discard | go on drawing
+				local row = math.min(0.97, v + 0.05)
+				if plan ~= nil and #plan.edges > 0 and count >= 2 then
+					items[#items + 1] = { key = "build", h = h - 0.045, v = row, text = tr("Build"), tooltip = tr("Click: build the whole path."), onClick = function()
+						local ok, err = pcall(build)
+						if not ok then warn("build failed: " .. tostring(err)) end
+					end }
+					items[#items + 1] = { key = "cancel", h = h, v = row, text = tr("Discard"), tooltip = tr("Click: discard the path."), onClick = function()
+						clearPath()
+					end }
+				end
+				if LEAD and not S.leading then
+					items[#items + 1] = { key = "continue", h = h + 0.05, v = row, text = tr("Go on"), tooltip = tr("Click: go on drawing from the last waypoint."), onClick = function()
+						S.leading = true
+						redraw()
+					end }
+				end
+			end
+		end
+		return items
+	end
+
+	N.PLATES = {
+		speed = { 0.10, 0.28, 0.48, 0.85 }, green = { 0.12, 0.42, 0.20, 0.85 }, yellow = { 0.62, 0.48, 0.05, 0.85 }, red = { 0.66, 0.10, 0.10, 0.85 },
+	}
+	N.Recipe = react.RegisterRecipe(RECIPE .. "Ui", function(param)
+		local children = {}
+		for _, it in ipairs(param.items or {}) do
+			local ok, node = pcall(function()
+				local item
+				if it.onClick ~= nil then
+					item = builtin.Button{
+						content = builtin.TextView{ text = it.text },
+						onClick = it.onClick,
+						meta = { localKey = it.key, tooltip = it.tooltip },
+					}
+				else
+					-- A plate in the sign's colour, if the game's style sheet can be made here.
+					local sheet
+					pcall(function()
+						local maker = rawget(_G, "StyleSheet") or (api.gui and api.gui.StyleSheet) or (api.type and api.type.StyleSheet)
+						local made = maker.new()
+						local c = N.PLATES[it.plate] or N.PLATES.speed
+						made.backgroundColor = api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+						made.color = api.type.Vec4f.new(1, 1, 1, 1)
+						made.padding = api.type.Vec4f.new(2, 6, 2, 6)
+						sheet = made
+					end)
+					item = builtin.TextView{ text = it.text, meta = { localKey = it.key, styleSheet = sheet } }
+				end
+				return builtin.FloatingLayoutChild{ h = it.h, v = it.v, localKey = it.key, item = item }
+			end)
+			if ok then children[#children + 1] = node else warn("game UI item failed: " .. tostring(node)) end
+		end
+		return builtin.FloatingLayout{ children = children }
+	end)
 
 	local Action = react.RegisterRecipe(RECIPE, function(param)
 		-- All hooks first, in a fixed order. The isActive gate comes after them.
@@ -3246,6 +3368,16 @@ local function make()
 			-- Only one EdgeRenderable per recipe: the engine asserts on more.
 			if #bag > 0 then
 				children[#children + 1] = builtin.EdgeRenderable{ edges = bag, ignoreDepth = true }
+			end
+			-- The trial: the game's own buttons and labels over the path.
+			if nativeUi() then
+				local okItems, items = pcall(N.items)
+				if not okItems then
+					warn("game UI failed: " .. tostring(items))
+				elseif #items > 0 then
+					local okUi, node = pcall(function() return builtin.FullScreenComponent{ recipe = N.Recipe, param = { items = items } } end)
+					if okUi then children[#children + 1] = node else warn("game UI failed: " .. tostring(node)) end
+				end
 			end
 			local okText, text, bad = pcall(tooltipText)
 			if okText and text ~= "" and constructionUi ~= nil and type(constructionUi.SimpleTooltipRecipe) == "function" then
@@ -3435,6 +3567,8 @@ local function make()
 		hints = function() return S.hints, S.hover end,
 		faults = function() return faults() end,
 		draws = function() return S.draw end,
+		native = function(on) N.asked, N.on = true, on end,
+		nativeItems = function() return N.items() end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end
