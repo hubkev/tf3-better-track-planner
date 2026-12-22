@@ -1342,6 +1342,11 @@ local function make()
 	local function buttonEdges(bag, kind, at, on, radius, tint, taken)
 		local b = board(at.x, at.y, at.z)
 		local half = radius * 0.95
+		if S.over == kind then
+			-- Under the cursor: a white rim around it.
+			local rim = half + radius * 0.16
+			boardPlate(bag, b, -rim, -rim, rim, rim, color("label"))
+		end
 		local col = color(tint == "white" and "selected" or tint or kind)
 		boardPlate(bag, b, -half, -half, half, half, plateColor(on and (tint or kind) or "dark"))
 		if not on then
@@ -1475,12 +1480,63 @@ local function make()
 		return bag
 	end
 
+	-- The control the cursor is on, and the waypoint it is on. A waypoint nearer to the cursor than the
+	-- control goes first: seen from far away they lie close together.
+	local function controlAt(pos, ray)
+		local controls = controlsAt() or {}
+		for name, place in pairs(pathControlsAt() or {}) do controls[name] = place end
+		local control, controlAngle
+		if ray ~= nil then control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6) end
+		local index, pointAngle = pickPoint(pos)
+		if control ~= nil and pointAngle ~= nil and pointAngle < controlAngle then control = nil end
+		return control, index
+	end
+
+	-- What the button under the cursor does, in words: the pictures alone do not say that a bridge or
+	-- tunnel is marked at two waypoints, its start and its end.
+	local function controlText(control)
+		local p = S.selected and S.points[S.selected]
+		if control == "bridge" or control == "tunnel" then
+			if p == nil then return nil end
+			local tunnel = control == "tunnel"
+			if p.mark == control then
+				return tr(tunnel and "This waypoint starts or ends a tunnel. Click: take that back."
+					or "This waypoint starts or ends a bridge. Click: take that back.")
+			end
+			-- Marks pair up along the path: an unpaired one before this waypoint is waiting for its end.
+			local opener
+			for i = 1, S.selected - 1 do
+				if S.points[i].mark ~= nil then
+					if opener == nil then opener = i else opener = nil end
+				end
+			end
+			if opener ~= nil and p.mark == nil then
+				return string.format(tr(S.points[opener].mark == "tunnel" and "Click: the tunnel from waypoint %d ends here."
+					or "Click: the bridge from waypoint %d ends here."), opener)
+			end
+			return tr(tunnel and "Tunnel: click to start it at this waypoint." or "Bridge: click to start it at this waypoint.") .. "\n"
+				.. tr(tunnel and "Then select the waypoint where it ends and click the tunnel button there."
+					or "Then select the waypoint where it ends and click the bridge button there.")
+		elseif control == "handle" then
+			return tr("Drag up or down: height of this waypoint.")
+		elseif control == "reset" then
+			return tr("Click: put this waypoint back on the ground.")
+		elseif control == "build" then
+			return tr("Click: build the whole path.")
+		elseif control == "cancel" then
+			return tr("Click: discard the path.")
+		end
+		return nil
+	end
+
 	-- The text at the cursor, and whether it reports a problem. Only what cannot be read off the path
 	-- itself: its length, steepest slope and speeds in one line, what the game refuses, a curve too
 	-- tight for the track (the game only says that it cannot build), and the outcome of a build.
 	local function tooltipText()
 		local lines = {}
 		local bad = false
+		local about = S.over ~= nil and controlText(S.over) or nil
+		if about ~= nil and not S.busy then return about, false end
 		local plan = currentPlan()
 		if #S.points == 0 then
 			lines[#lines + 1] = tr("Click: set a waypoint. Rings on the tracks: start or end there to join them.")
@@ -1498,6 +1554,13 @@ local function make()
 			end)
 			if type(least) == "number" and plan.minRadius < least then
 				lines[#lines + 1] = string.format(tr("Curve too tight: %.0f m, this track needs %.0f m"), plan.minRadius, least)
+			end
+		end
+		-- A bridge or tunnel with a start and no end yet: say what is missing.
+		for _, sec in ipairs(plan ~= nil and plan.sections or {}) do
+			if sec.open then
+				lines[#lines + 1] = tr(sec.kind == "tunnel" and "Tunnel open: mark the waypoint where it ends."
+					or "Bridge open: mark the waypoint where it ends.")
 			end
 		end
 		if S.info ~= nil and #S.info.messages > 0 then
@@ -1598,13 +1661,7 @@ local function make()
 				or "camera position not available: waypoints are picked on the map")
 		end
 		-- The controls above the selected waypoint come first: its two buttons and its height handle.
-		local controls = controlsAt() or {}
-		for name, place in pairs(pathControlsAt() or {}) do controls[name] = place end
-		local control, controlAngle
-		if ray ~= nil then control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6) end
-		-- A waypoint nearer to the cursor than the control goes first: seen from far away they lie close together.
-		local index, pointAngle = pickPoint(pos)
-		if control ~= nil and pointAngle ~= nil and pointAngle < controlAngle then control = nil end
+		local control, index = controlAt(pos, ray)
 		if control == "build" then
 			build()
 			return
@@ -1737,6 +1794,19 @@ local function make()
 					end
 				end
 			end
+		end
+		-- The button under the cursor lights up and explains itself.
+		local over
+		if not S.dragging and not S.busy then
+			local pos = cursor()
+			if pos ~= nil then
+				local ok, control = pcall(function() return (controlAt(pos, mouseRay(pos))) end)
+				if ok then over = control end
+			end
+		end
+		if over ~= S.over then
+			S.over = over
+			redraw()
 		end
 		refreshHints()
 		refreshPreview()

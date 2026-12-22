@@ -619,7 +619,33 @@ click(0, 2000); click(600, 2000); click(900, 2000)
 click(0, 2000)
 -- the bridge button floats left above the selected waypoint: 15 m up, 14.4 m to the left
 world.cursor = aim(-14.4, 2000, 115)
+-- under the cursor the button explains itself, and lights up
+local function hint()
+	frame()
+	local tooltip = parts(frame()).ActionTooltip
+	return tooltip and tooltip.param.message.message or ""
+end
+local function drawn() return #parts(frame()).EdgeRenderable.edges end
+check(string.find(hint(), "Bridge: click to start it at this waypoint.", 1, true) ~= nil and string.find(hint(), "bridge button there", 1, true) ~= nil,
+	"hover: the bridge button says what it does (" .. hint() .. ")")
+local lit = drawn()
+world.cursor = { x = 300, y = 2300, z = 100 }
+check(string.find(hint(), "3 waypoints", 1, true) == nil and string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
+check(drawn() == lit - 1, "hover: the button under the cursor has a rim (" .. lit .. " / " .. drawn() .. ")")
+world.cursor = aim(14.4, 2000, 115)
+check(string.find(hint(), "Tunnel: click to start it", 1, true) ~= nil, "hover: the tunnel button says what it does")
+world.cursor = aim(0, 2000, 115)
+check(string.find(hint(), "Drag up or down", 1, true) ~= nil, "hover: the height handle says what it does")
+world.cursor = aim(-14.4, 2000, 115)
 mouse(T.Pressed, 0); mouse(T.Released, 0)
+check(string.find(hint(), "starts or ends a bridge. Click: take that back.", 1, true) ~= nil, "hover: a set mark says how to take it back (" .. hint() .. ")")
+world.cursor = { x = 300, y = 2300, z = 100 }
+check(string.find(hint(), "Bridge open: mark the waypoint where it ends.", 1, true) ~= nil, "hover: an open bridge is named at the cursor (" .. hint() .. ")")
+click(600, 2000)
+world.cursor = aim(600 + 14.4, 2000, 115)
+check(string.find(hint(), "Click: the bridge from waypoint 1 ends here.", 1, true) ~= nil, "hover: at a later waypoint either button ends the open bridge (" .. hint() .. ")")
+click(0, 2000)
+world.cursor = aim(-14.4, 2000, 115)
 check(string.find(tip(), "3 waypoints", 1, true) ~= nil and string.find(tip(), "Bridge open", 1, true) ~= nil and string.find(tip(), "starts or ends a bridge", 1, true) ~= nil, "mark: the button at the waypoint marks it, an open bridge runs to the end of the path (" .. tip() .. ")")
 world.cursor = aim(14.4, 2000, 115)
 mouse(T.Pressed, 0); mouse(T.Released, 0)
