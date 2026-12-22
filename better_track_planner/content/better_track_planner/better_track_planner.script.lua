@@ -281,6 +281,47 @@ local function make()
 		return plain(n0.position), plain(edge.tangent0), plain(n1.position), plain(edge.tangent1)
 	end
 
+	-- The signals on a track, each { id, kind, u (its place along the edge, 0 to 1) }: such a track can
+	-- still be laid again in parts, each signal going with the part it stands on, under its own id, as
+	-- the game's tool does when it cuts a track between its signals. nil if anything else stands on the
+	-- edge (a stop, a sign, a waypoint that lines name) or a signal cannot be read: that edge is left
+	-- alone. The place is taken from where the signal stands in the world, if that can be read, so it
+	-- does not matter from which end the game counts.
+	local function signalsOn(edge)
+		local out = {}
+		local objects = edge.objects
+		if objects == nil or #objects == 0 then return out end
+		if not isTrack(edge) then return nil end
+		local ok, good = pcall(function()
+			local SIGNAL = api.type.enum.EdgeObjectType.SIGNAL
+			local WAYPOINT = api.type.Signal.Type.WAYPOINT
+			local p0, t0, p1, t1 = edgeCurve(edge)
+			for k = 1, #objects do
+				local o = objects[k]
+				if o[2] ~= SIGNAL then return false end
+				local c = component(o[1], "EDGE_OBJECT")
+				local list = component(o[1], "SIGNAL_LIST")
+				if c == nil or list == nil or list.signals == nil or #list.signals == 0 then return false end
+				for i = 1, #list.signals do
+					if list.signals[i].type == WAYPOINT then return false end
+				end
+				local u
+				local t = c.transf
+				if p0 ~= nil and t ~= nil and type(t[13]) == "number" then
+					u = geo.nearestOnEdge(p0, t0, p1, t1, t[13], t[14])
+				elseif type(c.param) == "number" then
+					u = c.param
+				else
+					return false
+				end
+				out[#out + 1] = { id = o[1], kind = o[2], u = u }
+			end
+			return true
+		end)
+		if ok and good then return out end
+		return nil
+	end
+
 	-- For every track at the node: the unit direction in which that track would go on beyond the
 	-- node, with the slope in that direction.
 	local function exitsOfNode(node)
@@ -322,8 +363,8 @@ local function make()
 			if best ~= nil then return best end
 			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
 				local edge = component(id, "BASE_EDGE")
-				-- A track with a signal or a stop on it is not split: they would have to move with it.
-				if edge ~= nil and isTrack(edge) and #(edge.objects or {}) == 0 then
+				-- A track with a stop or a waypoint on it is not split. Signals go with their part.
+				if edge ~= nil and isTrack(edge) and signalsOn(edge) ~= nil then
 					local p0, t0, p1, t1 = edgeCurve(edge)
 					if p0 ~= nil then
 						local u, d = geo.nearestOnEdge(p0, t0, p1, t1, x, y)
@@ -784,7 +825,7 @@ local function make()
 						local arms, plain = {}, true
 						for k = 1, 2 do
 							local e = component(segments[k], "BASE_EDGE")
-							if e == nil or isTrack(e) ~= isTrack(edge) or e.type ~= types.NORMAL or #(e.objects or {}) > 0 then
+							if e == nil or isTrack(e) ~= isTrack(edge) or e.type ~= types.NORMAL then
 								plain = false
 							else
 								-- the direction in which the edge leaves the node
@@ -798,7 +839,7 @@ local function make()
 						info = {
 							id = id, x = node.position.x, y = node.position.y, z = node.position.z,
 							through = plain and cos < -0.985,
-							why = not plain and "a street meets a track there, or something stands on an edge, or it is on a bridge or in a tunnel"
+							why = not plain and "a street meets a track there, or it is on a bridge or in a tunnel"
 								or string.format("a corner of %.0f deg", 180 - math.deg(math.acos(math.max(-1, math.min(1, cos))))),
 						}
 					end
@@ -818,11 +859,15 @@ local function make()
 								and not (kind == "tunnel" and edge.type == types.BRIDGE)
 								and not (kind == "ground" and edge.type ~= types.NORMAL) then
 								local p0, t0, p1, t1 = edgeCurve(edge)
+								local signals = {}
+								if kind == "ground" then signals = signalsOn(edge) end
 								if p0 ~= nil then
 									curves[#curves + 1] = {
 										p0 = p0, t0 = t0, p1 = p1, t1 = t1, id = id,
-										-- An edge with a signal, a stop or a sign on it is not laid again in parts.
-										blocked = kind == "ground" and #(edge.objects or {}) > 0 and (#edge.objects .. " signal(s), stop(s) or sign(s) on it") or nil,
+										-- An edge with a stop, a sign or a waypoint on it is not laid again in parts; one
+										-- with signals is, but not right where a signal stands.
+										blocked = signals == nil and "a stop, a sign or a waypoint stands on it" or nil,
+										signals = signals,
 										n0 = kind == "ground" and endNode(edge.node0, edge) or nil,
 										n1 = kind == "ground" and endNode(edge.node1, edge) or nil,
 										what = (isTrack(edge) and "track" or "street")
@@ -1410,7 +1455,8 @@ local function make()
 			local old = component(id, "BASE_EDGE")
 			if old == nil then error(tr("The track at the end of the path is gone."), 0) end
 			local street = not isTrack(old)
-			if #(old.objects or {}) > 0 then error(tr("The track at the end of the path has a signal or a stop on it."), 0) end
+			local signals = signalsOn(old)
+			if signals == nil then error(tr("A stop, a sign or a waypoint stands on a street or track that the path joins."), 0) end
 			local p0, t0, p1, t1 = edgeCurve(old)
 			if p0 == nil then error(tr("The track at the end of the path is gone."), 0) end
 			local bounds, ends = { 0 }, { old.node0 }
@@ -1432,6 +1478,12 @@ local function make()
 				entry.comp.node0, entry.comp.node1 = ends[k], ends[k + 1]
 				entry.comp.position0, entry.comp.position1 = vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z)
 				entry.comp.tangent0, entry.comp.tangent1 = vec3(ta.x, ta.y, ta.z), vec3(tb.x, tb.y, tb.z)
+				-- Each signal goes with the part it stands on, under its own id.
+				local own = {}
+				for _, signal in ipairs(signals) do
+					if signal.u >= bounds[k] and (signal.u < bounds[k + 1] or k == #bounds - 1) then own[#own + 1] = { signal.id, signal.kind } end
+				end
+				entry.comp.objects = own
 				if street then
 					-- A street keeps what it is: its lanes for trams and buses, and its owner if it has one.
 					pcall(function()
@@ -1649,7 +1701,9 @@ local function make()
 		local key = id .. "|" .. tostring(info.costs) .. "|" .. table.concat(info.messages, ";") .. "|" .. #info.entities
 		if key ~= S.infoKey and S.preview ~= nil and S.preview.id == id then
 			S.info, S.infoKey = info, key
-			if #info.messages > 0 then
+			if #info.messages == 0 then
+				say("preview: the game accepts it")
+			else
 				-- For the log: what the game refuses, and what is in the way.
 				local what = {}
 				for i = 1, math.min(#info.entities, 8) do what[i] = describe(info.entities[i]) end

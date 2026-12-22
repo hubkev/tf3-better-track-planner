@@ -53,7 +53,6 @@
         "Straight": "Straight",
         "Straight: a straight line between the two waypoints.": "Straight: a straight line between the two waypoints.",
         "The slope marking is green up to three quarters of this slope, yellow up to it, and red above it. It does not stop the build.": "The slope marking is green up to three quarters of this slope, yellow up to it, and red above it. It does not stop the build.",
-        "The track at the end of the path has a signal or a stop on it.": "The track at the end of the path has a signal or a stop on it.",
         "The track at the end of the path is gone.": "The track at the end of the path is gone.",
         "The track that is built. A type that the year does not offer yet is replaced by the next simpler one.": "The track that is built. A type that the year does not offer yet is replaced by the next simpler one.",
         "Tightest curve %.0f m": "Tightest curve %.0f m",
@@ -74,7 +73,8 @@
         "Click: remove this waypoint. A right click on the waypoint does the same.": "Click: remove this waypoint. A right click on the waypoint does the same.",
         "Click: set the next waypoint. Right click: stop drawing.": "Click: set the next waypoint. Right click: stop drawing.",
         "Click: choose ground, bridge or tunnel for this section.": "Click: choose ground, bridge or tunnel for this section.",
-        "Click: choose the shape of this section.": "Click: choose the shape of this section."
+        "Click: choose the shape of this section.": "Click: choose the shape of this section.",
+        "A stop, a sign or a waypoint stands on a street or track that the path joins.": "A stop, a sign or a waypoint stands on a street or track that the path joins."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -130,7 +130,6 @@
         "Straight": "Gerade",
         "Straight: a straight line between the two waypoints.": "Gerade: eine gerade Linie zwischen den beiden Wegpunkten.",
         "The slope marking is green up to three quarters of this slope, yellow up to it, and red above it. It does not stop the build.": "Die Steigungsmarkierung ist bis drei Viertel dieser Steigung grün, bis zur Grenze gelb und darüber rot. Der Bau wird dadurch nicht verhindert.",
-        "The track at the end of the path has a signal or a stop on it.": "Auf dem Gleis am Ende des Pfads steht ein Signal oder eine Haltestelle.",
         "The track at the end of the path is gone.": "Das Gleis am Ende des Pfads existiert nicht mehr.",
         "The track that is built. A type that the year does not offer yet is replaced by the next simpler one.": "Das Gleis, das gebaut wird. Ein Typ, den es im aktuellen Jahr noch nicht gibt, wird durch den nächsteinfacheren ersetzt.",
         "Tightest curve %.0f m": "Engster Bogen %.0f m",
@@ -151,6 +150,7 @@
         "Click: remove this waypoint. A right click on the waypoint does the same.": "Klick: diesen Wegpunkt entfernen. Ein Rechtsklick auf den Wegpunkt tut dasselbe.",
         "Click: set the next waypoint. Right click: stop drawing.": "Klick: nächsten Wegpunkt setzen. Rechtsklick: Zeichnen beenden.",
         "Click: choose ground, bridge or tunnel for this section.": "Klick: Gelände, Brücke oder Tunnel für diesen Abschnitt wählen.",
-        "Click: choose the shape of this section.": "Klick: Form dieses Abschnitts wählen."
+        "Click: choose the shape of this section.": "Klick: Form dieses Abschnitts wählen.",
+        "A stop, a sign or a waypoint stands on a street or track that the path joins.": "Auf einer Straße oder einem Gleis, an das der Pfad anschließt, steht eine Haltestelle, ein Schild oder ein Wegpunkt."
     }
 }

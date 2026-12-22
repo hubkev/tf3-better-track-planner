@@ -199,9 +199,11 @@ rawset(_G, "api", {
 		BaseNodeConfig = { new = function() return { laneConnections = {}, crosswalks = {}, trafficLightConfig = { states = {}, trafficLightType = -1 } } end },
 		TrafficLightState = { new = function() return {} end },
 		BaseNodeLaneConnectionAndEntity = { new = function() return {} end },
-		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", BASE_EDGE_STREET = "BASE_EDGE_STREET", PLAYER_OWNED = "PLAYER_OWNED", BASE_NODE_CONFIG = "BASE_NODE_CONFIG" },
+		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", BASE_EDGE_STREET = "BASE_EDGE_STREET", PLAYER_OWNED = "PLAYER_OWNED", BASE_NODE_CONFIG = "BASE_NODE_CONFIG", EDGE_OBJECT = "EDGE_OBJECT", SIGNAL_LIST = "SIGNAL_LIST" },
+		Signal = { Type = { SIGNAL = 0, ONE_WAY_SIGNAL = 1, WAYPOINT = 2 } },
 		enum = {
 			Carrier = { ROAD = 0, RAIL = 1 },
+			EdgeObjectType = { STOP_LEFT = 0, STOP_RIGHT = 1, SIGNAL = 2 },
 			RoadType = { STREET = 0, TRACK = 1 }, BaseEdgeType = { NORMAL = 0, BRIDGE = 1, TUNNEL = 2 },
 			ScriptParamType = { Button = "Button", Slider = "Slider", ComboBox = "ComboBox" },
 			ScriptParamLocation = { Toolbar = "Toolbar" },
@@ -212,6 +214,8 @@ rawset(_G, "api", {
 		terrain = { getHeightAt = terrain },
 		getComponent = function(id, kind)
 			if kind == "BASE_NODE" then return world.nodes[id] end
+			if kind == "EDGE_OBJECT" then return world.objects and world.objects[id] and world.objects[id].object end
+			if kind == "SIGNAL_LIST" then return world.objects and world.objects[id] and world.objects[id].list end
 			if kind == "BASE_NODE_CONFIG" then
 				-- as the game hands it out: it can be read, and not written to
 				local c = world.configs and world.configs[id]
@@ -1136,6 +1140,48 @@ do
 	check(full == 2 and #(sp8.edgesToRemove or {}) == 2, "track crossing: a node of four track edges on each track of the line (" .. full .. ")")
 	check(near(shortest, 5, 0.01), "track crossing: one edge of 5 m joins the two nodes (" .. tostring(shortest) .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- Signals on the second track, one before and one after the crossing: the track is still laid
+	-- again in two parts, and each signal goes with the part it stands on, under its own id. The
+	-- first is placed by where it stands in the world, the second by its place along the edge.
+	local function transf(x, y, z)
+		local t = {}
+		for k = 1, 16 do t[k] = 0 end
+		t[13], t[14], t[15] = x, y, z
+		return t
+	end
+	world.objects = {
+		[500] = { object = { param = 0.9, transf = transf(307, 4950, 102) }, list = { signals = { { type = 0 } } } },
+		[501] = { object = { param = 0.9 }, list = { signals = { { type = 1 } } } },
+	}
+	world.edges[71].objects = { { 500, 2 }, { 501, 2 } }
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 2", 1, true) ~= nil, "signals: a track with signals on it is crossed (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp11 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local before, after, others = nil, nil, 0
+	for _, e in ipairs(sp11.edgesToAdd) do
+		if e.comp.node0 == 92 then before = e.comp.objects
+		elseif e.comp.node1 == 93 then after = e.comp.objects
+		elseif e.comp.objects ~= nil and #e.comp.objects > 0 then others = others + 1 end
+	end
+	check(before ~= nil and #before == 1 and before[1][1] == 500 and before[1][2] == 2, "signals: the one before the crossing goes with the first part, placed by where it stands")
+	check(after ~= nil and #after == 1 and after[1][1] == 501 and after[1][2] == 2, "signals: the one after it with the second part")
+	check(others == 0 and sp11.edgeObjectsToRemove == nil, "signals: on no other edge, and none removed")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- not right where a signal stands
+	world.objects[501].object.param = 0.51
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "signals: no crossing where a signal stands (" .. tip() .. ")")
+	world.objects[501].object.param = 0.9
+	-- a waypoint is named by lines, and a stop by its station: such a track is left alone
+	world.objects[501].list.signals[1].type = 2
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "signals: a track with a waypoint on it is not crossed (" .. tip() .. ")")
+	world.objects[501].list.signals[1].type = 0
+	world.edges[71].objects = { { 500, 0 } }
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "signals: nor one with a stop on it (" .. tip() .. ")")
+	world.objects = nil
 	world.edges[71], world.nodes[92], world.nodes[93] = nil, nil, nil
 	world.edges[70].roadType = 0
 	-- too flat an angle is no crossing: the game takes that for running side by side

@@ -14,6 +14,7 @@ M.TRANSITION = 40       -- length over which the slope changes at the ends of a 
 M.CROSSING_ROOM = 12    -- least length of path on both sides of a level crossing, metres
 M.CROSSING_GAP = 4      -- least length of path between two crossings: the tracks of a line lie 5 m apart
 M.NODE_SHARE = 4        -- a crossing closer than this to a node of the street or track is laid at that node, as the game does
+M.SIGNAL_ROOM = 4       -- least distance of a crossing from a signal on the crossed track, metres
 M.CROSSING_SIN = 0.26   -- flatter than about 15 degrees is no crossing: the game takes 12 degrees for running side by side
 
 local function len2(x, y)
@@ -397,6 +398,13 @@ function M.plan(points, opts, heightAt)
 	-- { t, s, x, y, z (on the street), edge, u, sin }, by span. One too close to a waypoint, to another
 	-- crossing or to an end of its street gets no node: there is no room for the pieces.
 	local onStreet, levelAll, sharedNodes, refused = {}, {}, {}, {}
+	-- A track is not cut within SIGNAL_ROOM of one of its signals (curve.signals: each { u }).
+	local function nearSignal(curve, u, length)
+		for _, signal in ipairs(curve.signals or {}) do
+			if math.abs(signal.u - u) * length < M.SIGNAL_ROOM then return true end
+		end
+		return false
+	end
 	if opts.levelCrossings and opts.curves ~= nil then
 		local lines, whole = {}, {}
 		for i = 1, n - 1 do
@@ -430,6 +438,8 @@ function M.plan(points, opts, heightAt)
 				local why, q, at
 				if curve.blocked ~= nil then
 					why = curve.blocked
+				elseif nearSignal(curve, c.u, streetLength) then
+					why = "a signal stands there"
 				elseif c.sin < M.CROSSING_SIN then
 					why = "angle too flat"
 				elseif s - knots[i] < M.CROSSING_ROOM or knots[i + 1] - s < M.CROSSING_ROOM then
