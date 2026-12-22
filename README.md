@@ -48,7 +48,16 @@ The mod setting "Debug log" writes what the mod plans and builds to
 `...\local\crash_dump\stdout.txt` (lines with `[BetterTrackPlanner]`). It is off by default;
 failures inside the mod are always logged once.
 
+## Feedback
+
+Bugs and ideas: [issues](https://github.com/hubkev/tf3-better-track-planner/issues). For a bug, turn on the mod setting
+"Debug log", repeat the step and attach the `[BetterTrackPlanner]` lines of `stdout.txt`.
+
 ## Development
+
+```
+git clone https://github.com/hubkev/tf3-better-track-planner.git
+```
 
 ### Layout
 
