@@ -474,6 +474,9 @@ local function make()
 		local i = leadIndex()
 		if i == nil then return false end
 		table.remove(S.points, i)
+		-- No section follows the last waypoint: what the lead proposed for it goes with the lead.
+		local tail = S.points[#S.points]
+		if tail ~= nil then tail.follow = nil end
 		bump()
 		return true
 	end
@@ -1111,6 +1114,11 @@ local function make()
 		return p.z ~= before
 	end
 
+	-- A section between two waypoints that both sit beside the same run of track is meant to run
+	-- beside it: it follows that track from the start, unless it was made straight. Set after
+	-- canFollow is defined, further down.
+	local proposeFollow
+
 	-- Puts the lead under the cursor, as a waypoint set there would be: at the height of the waypoint
 	-- before it, and docked where it would dock.
 	local function moveLead(pos)
@@ -1127,6 +1135,7 @@ local function make()
 		if last ~= nil and last.z ~= nil then setHeight(p, last.z, 0.25) end
 		p.snap, p.side = snapsAt(p.x, p.y)
 		if p.side ~= nil then p.z = nil end
+		proposeFollow(#S.points - 1)
 		bump()
 	end
 
@@ -1172,6 +1181,11 @@ local function make()
 		if p == nil or q == nil or p.side == nil or q.side == nil then return false end
 		local ok, vias = pcall(followVias, p.side, q.side)
 		return ok and vias ~= nil
+	end
+
+	proposeFollow = function(index)
+		local p = S.points[index]
+		if p ~= nil and not p.straight and not p.follow and canFollow(index) then p.follow = true end
 	end
 
 	-- The shape of the section after waypoint `index`: a curve, then straight, then (where it can)
@@ -2306,6 +2320,7 @@ local function make()
 				-- Drawing goes on from here, unless the path has just arrived at a track.
 				point.snap, point.side = snapsAt(point.x, point.y)
 				S.leading = LEAD and not (index >= 2 and point.snap ~= nil and point.side == nil)
+				proposeFollow(index - 1)
 			end
 			-- Docks are found once, where the waypoint is put, so zooming does not undo them. A waypoint
 			-- put into a section that follows a track is beside that track as well.
@@ -2355,9 +2370,11 @@ local function make()
 						S.leading = false
 						dropLead()
 						S.lastRemove = os.clock()
-						return true
 					end
 				end
+				-- A right click is this tool's, whatever it did: left to the game, it closes the tool.
+				-- A drag with the right button stays the game's.
+				if moved <= CLICK_MAX_PX then return true end
 			end
 		end
 		return false

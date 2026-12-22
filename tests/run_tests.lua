@@ -917,7 +917,12 @@ do
 		world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
 		return lo, hi
 	end
+	-- set beside the same run of track as the waypoint before it, the section follows the track at once
+	check(select(2, exports.section(2)) == "parallel", "follow: the default between two waypoints beside one run of track")
 	local lo, hi = spread()
+	check(lo > 4.9 and hi < 5.1, "follow: by default every built node is 5 m beside the track (" .. lo .. " to " .. hi .. ")")
+	check(choose(2, "curve") and select(2, exports.section(2)) == "curve", "follow: a curve can be chosen instead")
+	lo, hi = spread()
 	check(hi - lo > 0.3, "beside: as a plain curve the section drifts from the track (" .. lo .. " to " .. hi .. ")")
 	-- the shape button: curve, straight, following the track
 	hover(2, "shape")
@@ -1127,7 +1132,9 @@ do
 	on, at = exports.leading()
 	check(not on and at == nil and string.find(tip(), "3 waypoints", 1, true) ~= nil, "lead: a right click in the open stops drawing and keeps the waypoints (" .. tip() .. ")")
 	mouse(T.PressedOutside, 2, 10, 10)
-	check(mouse(T.Clicked, 2, 10, 10) ~= true, "right click in the open, not drawing: left to the game")
+	check(mouse(T.Clicked, 2, 10, 10) == true and mouse(T.Released, 2, 10, 10) == true, "right click in the open, not drawing: kept from the game, which would close the tool")
+	mouse(T.PressedOutside, 2, 10, 10)
+	check(mouse(T.Released, 2, 300, 10) ~= true, "right drag: left to the game")
 	check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "right click in the open, not drawing: removes nothing")
 	world.cursor = { x = 1200, y = 8300, z = 100 }; frame()
 	check(string.find(hint(), "stop drawing", 1, true) == nil, "lead: stays away while the cursor moves on")

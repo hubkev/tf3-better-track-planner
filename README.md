@@ -43,6 +43,9 @@ From the Mod Hub in the game, or by hand:
 - While you draw, the path runs on to the cursor and shows where the next click takes it.
   Right click in the open: stop drawing. The path stays, and nothing follows the cursor while
   you change it. A click in the open sets a waypoint at the end and takes drawing up again.
+  A right click in the open does nothing else; Esc closes the tool.
+- A waypoint set beside the same run of track as the one before it makes the section between
+  them follow that track at once. Choose curve or straight at the section to change that.
 - Move the cursor onto a waypoint to get its buttons above it, in one row: remove | height
   handle (drag) | back to the ground. A right click on a waypoint removes it as well.
 - Beside the middle of each section: its two buttons. Move the cursor onto one and its choices
