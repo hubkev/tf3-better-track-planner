@@ -696,10 +696,12 @@ local function make()
 		}
 	end
 
-	-- A place `off` metres beside a spot of the path as the screen shows it: across the path's direction
-	-- (dx, dy) on the screen, on the side that is lower on the screen. So it keeps its distance from
-	-- the line at every camera angle, and the signs above the line stay free. `shift` moves it along
-	-- the path, towards the right of the screen.
+	-- A place in a row of buttons beside a spot of the path. The row is level on the screen, whichever
+	-- way the path runs there, and its middle lies across the path's direction (dx, dy) as the screen
+	-- shows it, on the side that is lower on the screen: `gap` metres between the line and the row,
+	-- which is 2 * halfWidth wide and 2 * halfHeight high. So the row keeps clear of the line at every
+	-- camera angle, and the signs above the line stay free. `shift` is the place in the row: metres
+	-- to the right of its middle.
 	local besidePath
 
 	-- The two buttons of each section, side by side beside the path at the section's middle. "span1"
@@ -707,6 +709,7 @@ local function make()
 	-- "shape1" right of it: whether the section is a curve or straight. They stand off the line, so a
 	-- click on the line there still puts a waypoint in.
 	local SPAN, SHAPE = "span", "shape"
+	local SPAN_BUTTON = 0.9   -- size of the buttons of a section, in marker radii
 	local function numbered(control, prefix)
 		if type(control) ~= "string" or string.sub(control, 1, #prefix) ~= prefix then return nil end
 		return tonumber(string.sub(control, #prefix + 1))
@@ -717,11 +720,13 @@ local function make()
 		local plan = currentPlan()
 		if plan == nil then return nil end
 		local out = {}
-		local off, shift = markerRadius() * 1.9, markerRadius() * 0.95
+		-- Two buttons of SPAN_BUTTON marker radii, side by side in one level row.
+		local r = markerRadius()
+		local half, shift = r * SPAN_BUTTON * 0.95, r * SPAN_BUTTON * 1.05
 		for _, sl in ipairs(plan.slopes or {}) do
 			if sl.span ~= nil and S.points[sl.span + 1] ~= nil then
-				out[SPAN .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, off, -shift)
-				out[SHAPE .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, off, shift)
+				out[SPAN .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, shift + half, half, r * 0.9, -shift)
+				out[SHAPE .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, shift + half, half, r * 0.9, shift)
 			end
 		end
 		return out
@@ -1306,21 +1311,19 @@ local function make()
 		}
 	end
 
-	besidePath = function(x, y, z, dx, dy, off, shift)
+	besidePath = function(x, y, z, dx, dy, halfWidth, halfHeight, gap, shift)
 		S.cam = cameraBasis()
 		local b = board(x, y, z)
 		local along, rise = dx * b.rx + dy * b.ry, dx * b.ux + dy * b.uy
 		local l = math.sqrt(along * along + rise * rise)
 		local right, up = 0, -1
-		-- Along the path as the screen shows it, towards the right of the screen.
-		local ar, au = 1, 0
 		if l > 1e-6 then
-			ar, au = along / l, rise / l
-			if ar < 0 then ar, au = -ar, -au end
-			right, up = -au, ar
+			right, up = -rise / l, along / l
 			if up > 0 then right, up = -right, -up end
 		end
-		right, up = right * off + ar * (shift or 0), up * off + au * (shift or 0)
+		-- Far enough across the line that the whole row clears it, whichever way the line runs.
+		local off = math.abs(right) * halfWidth + math.abs(up) * halfHeight + gap
+		right, up = right * off + (shift or 0), up * off
 		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up }
 	end
 
@@ -1568,10 +1571,10 @@ local function make()
 		for name, place in pairs(spanControlsAt() or {}) do
 			if spanOf(name) ~= nil then
 				local kind = S.points[spanOf(name)].seg or "ground"
-				buttonEdges(buttons, kind, place, kind ~= "ground", radius * 0.9, nil, taken, name)
+				buttonEdges(buttons, kind, place, kind ~= "ground", radius * SPAN_BUTTON, nil, taken, name)
 			else
 				local straight = S.points[shapeOf(name)].straight == true
-				buttonEdges(buttons, straight and "straight" or "curve", place, straight, radius * 0.9, "shape", taken, name)
+				buttonEdges(buttons, straight and "straight" or "curve", place, straight, radius * SPAN_BUTTON, "shape", taken, name)
 			end
 		end
 		local controls = controlsAt()

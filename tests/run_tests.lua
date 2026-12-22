@@ -785,6 +785,13 @@ do
 	local kindPlace, shapePlace = exports.spanControls().span1, exports.spanControls().shape1
 	check(kindPlace ~= nil and shapePlace ~= nil and math.abs(kindPlace.x - shapePlace.x) + math.abs(kindPlace.y - shapePlace.y) > 8,
 		"shape: each section has its two buttons side by side")
+	-- the two buttons stand in one level row on the screen, also where the path runs at a slant
+	for i = 1, 2 do
+		local k, h = exports.spanControls()["span" .. i], exports.spanControls()["shape" .. i]
+		local mx, my = (k.x + h.x) / 2 - world.eye.x, (k.y + h.y) / 2 - world.eye.y
+		local across = ((h.x - k.x) * mx + (h.y - k.y) * my) / math.sqrt(mx * mx + my * my)
+		check(math.abs(h.z - k.z) < 1e-6 and math.abs(across) < 0.5, "shape: the buttons of section " .. i .. " are level with each other (" .. (h.z - k.z) .. ", " .. across .. ")")
+	end
 	world.cursor = shapeAt(1)
 	check(hint2() == "This section is a curve. Click: make it straight.", "shape: the button says what the section is (" .. hint2() .. ")")
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
