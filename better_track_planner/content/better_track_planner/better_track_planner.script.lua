@@ -101,6 +101,7 @@ local function make()
 	local HINT_MAX = 40         -- most dock hints drawn at once
 	local STREET_GAP = 1.0      -- between the edge of a street and the bed of a track beside it, metres
 	local CROSSING_BAND, CROSSING_END = 17.5, 2.6   -- the room a level crossing needs from the ends of its street (see faults)
+	local CAMERA_PACE = 0.08    -- seconds between two redraws for a moving camera
 	local LEAD_START = 7        -- the path leads to the cursor only this many marker radii away from the last waypoint
 	local SIDE_ZOOM = 2         -- a waypoint snaps beside a track while a marker is at most this many track distances wide
 	local FOLLOW_STEP = 45      -- a section that follows a track is led through a point every so many metres
@@ -3067,6 +3068,28 @@ local function make()
 			S.busy = false
 			setStatus(tr("Not built: the game gave no answer."))
 		end
+		-- The signs and buttons face the camera and keep their size on the screen: when the camera has
+		-- turned, moved or zoomed, they are drawn again, at most CAMERA_PACE apart.
+		if #S.points > 0 then
+			local now = os.clock()
+			if now - (S.camAt or 0) >= CAMERA_PACE then
+				local cam = cameraBasis()
+				local seen = S.camSeen
+				if cam ~= nil then
+					local size = markerRadius()
+					local moved = seen == nil
+						or cam.fx * seen.fx + cam.fy * seen.fy < 0.9994
+						or math.abs(cam.sin - seen.sin) > 0.02
+						or math.abs(size - seen.size) > seen.size * 0.03
+						or math.abs(cam.ex - seen.ex) + math.abs(cam.ey - seen.ey) > math.max(5, cam.ez * 0.05)
+					if moved then
+						cam.size = size
+						S.camSeen, S.camAt = cam, now
+						redraw()
+					end
+				end
+			end
+		end
 		if S.dragging and S.selected ~= nil and S.drag ~= nil then
 			local p = S.points[S.selected]
 			local drag = S.drag
@@ -3411,6 +3434,7 @@ local function make()
 		pathControls = function() return pathControlsAt() end,
 		hints = function() return S.hints, S.hover end,
 		faults = function() return faults() end,
+		draws = function() return S.draw end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end

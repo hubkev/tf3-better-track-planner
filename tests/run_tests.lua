@@ -299,7 +299,7 @@ rawset(_G, "api", {
 			-- seen from the south, from well above
 			getEye = function() return world.eye end,
 			getCameraData = function()
-				local look = rawget(_G, "SCENE") and SCENE.look
+				local look = (rawget(_G, "SCENE") and SCENE.look) or world.look
 				if look == nil then error("no camera data in this stub") end
 				return { look.x, look.y, 0, 0, 0 }
 			end,
@@ -765,6 +765,11 @@ check(string.find(hint(), "Drag up or down", 1, true) ~= nil, "hover: the height
 -- a click on the line beside the button still puts a waypoint in
 click(300, 2000)
 check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "section button: the line beside it still takes a waypoint (" .. tip() .. ")")
+do
+	-- the right click that closed the menu just before must be over: two within 0.05 s count as one
+	local t0 = os.clock()
+	while os.clock() - t0 < 0.07 do end
+end
 mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 11, 10); mouse(T.Released, 2, 11, 10)
 check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "section button: and the waypoint is gone again")
 -- one click in the menu: the section is a bridge over the track it crosses, both its ends on the bridge's level
@@ -1357,6 +1362,31 @@ local curveTip = tip()
 local slow = tonumber(string.match(curveTip, "Speed (%d+) to"))
 check(slow ~= nil and slow < 90 and string.find(curveTip, "Tightest curve", 1, true) ~= nil, "speed: a curve is slower than the straight (" .. curveTip .. ")")
 world.eye = { x = 0, y = -1500, z = 1500 }
+
+-- the signs face the camera: when it turns, they are drawn again without anything else changing
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.eye = { x = 300, y = 11500, z = 600 }
+	world.look = { x = 300, y = 12000 }
+	click(0, 12000); click(600, 12000)
+	world.cursor = { x = 300, y = 11800, z = 100 }
+	frame(); frame()
+	local t0 = os.clock()
+	while os.clock() - t0 < 0.1 do end
+	frame()
+	local before = exports.draws()
+	frame()
+	check(exports.draws() == before, "camera: at rest nothing is drawn again")
+	world.eye = { x = 900, y = 11700, z = 600 }
+	t0 = os.clock()
+	while os.clock() - t0 < 0.1 do end
+	frame()
+	check(exports.draws() > before, "camera: turned, the signs are drawn again")
+	world.look = nil
+	world.eye = eye
+	byKey.tpp_clear.onChangeFn(1)
+end
 
 -- the lead: while a path is drawn, it runs on to the cursor; a right click in the open stops that
 do
