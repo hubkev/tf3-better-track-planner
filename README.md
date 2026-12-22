@@ -103,6 +103,14 @@ The stub is a model of the game, not the game: what passes here still has to be 
 2. In the game: Mod Hub > My Mods > Better Track Planner > Upload.
 3. Commit what the upload changed, and tag the release.
 
+## License
+
+[MIT](LICENSE). Clone it, change it, build on it, also in your own mods. The licence asks you to
+keep the copyright notice; a mention of Better Track Planner where you use it is appreciated.
+
+The screenshots in `better_track_planner/_metadata/` show Transport Fever 3 by Urban Games and
+are not covered by the licence.
+
 ## AI disclosure
 
 The code, texts and icons of this mod were written by an AI assistant (Claude by Anthropic)
