@@ -1786,6 +1786,132 @@ local function make()
 		end
 	end
 
+	local shownLength   -- set with the units, further down
+
+	-- Where and why the game refuses the path, as far as that can be told. The game only names kinds
+	-- of faults ("Collision", "Too Much Curvature") and the things in the way, never the place. So the
+	-- places are found here: where the things in the way are nearest to the path, the path's own
+	-- tightest curve and steepest stretch, and failing all that its crossings on the ground.
+	-- Each { x, y, z, span (the waypoint its section starts at), edge (of the plan), text }.
+	local function faults()
+		local plan = currentPlan()
+		local info = S.info
+		if plan == nil or info == nil or #info.messages == 0 or #plan.edges == 0 then return {} end
+		local key = S.version .. "|" .. tostring(S.infoKey)
+		if S.faultKey == key then return S.faults end
+		local out = {}
+		local ok, err = pcall(function()
+			local said = string.lower(table.concat(info.messages, " "))
+			local function middle(k)
+				local e = plan.edges[k]
+				local a, b = plan.nodes[e.n0], plan.nodes[e.n1]
+				local q = geo.edgeAt(a, e.t0, b, e.t1, 0.5)
+				return q.x, q.y, q.z
+			end
+			local function add(k, x, y, z, text)
+				out[#out + 1] = { x = x, y = y, z = z, span = plan.edges[k].span, edge = k, text = text }
+			end
+			-- What is in the way: at the piece of the path nearest to it.
+			local named = {}
+			for _, id in ipairs(info.entities or {}) do
+				local spots, what = {}, tr("something")
+				local edge = component(id, "BASE_EDGE")
+				local node = edge == nil and component(id, "BASE_NODE") or nil
+				if edge ~= nil then
+					local p0, t0, p1, t1 = edgeCurve(edge)
+					if p0 ~= nil then
+						for j = 0, 8 do spots[#spots + 1] = geo.edgeAt(p0, t0, p1, t1, j / 8) end
+					end
+					local types = api.type.enum.BaseEdgeType
+					if edge.type == types.BRIDGE then
+						what = tr("a bridge")
+					elseif edge.type == types.TUNNEL then
+						what = tr("a tunnel")
+					elseif isTrack(edge) then
+						what = tr("a track")
+					else
+						what = tr("a street")
+					end
+				elseif node ~= nil then
+					spots[1] = plain(node.position)
+					what = tr("a junction")
+				else
+					pcall(function()
+						local box = component(id, "BOUNDING_VOLUME").bbox
+						spots[1] = { x = (box.min.x + box.max.x) / 2, y = (box.min.y + box.max.y) / 2, z = (box.min.z + box.max.z) / 2 }
+						what = tr("a building or object")
+					end)
+				end
+				local best, bestD, at
+				for _, spot in ipairs(spots) do
+					for _, piece in ipairs(plan.pieces) do
+						local mx, my = (piece.x0 + piece.x1) / 2, (piece.y0 + piece.y1) / 2
+						local d = (mx - spot.x) ^ 2 + (my - spot.y) ^ 2
+						if bestD == nil or d < bestD then best, bestD, at = piece, d, { x = mx, y = my, z = (piece.z0 + piece.z1) / 2 } end
+					end
+				end
+				-- One mark for each kind of thing on each edge of the path.
+				if best ~= nil and not named[best.edge .. what] then
+					named[best.edge .. what] = true
+					add(best.edge, at.x, at.y, at.z, string.format(tr("%s is in the way"), what))
+				end
+			end
+			-- The path's own curves, against what the track needs.
+			local least
+			pcall(function()
+				local _, template = trackTemplate()
+				least = template.minCurveRadius
+			end)
+			local tight, steep
+			for k, e in ipairs(plan.edges) do
+				if tight == nil or e.radius < plan.edges[tight].radius then tight = k end
+				if steep == nil or e.maxSlope > plan.edges[steep].maxSlope then steep = k end
+			end
+			local curved = false
+			if type(least) == "number" then
+				local worst, spans = {}, {}
+				for k, e in ipairs(plan.edges) do
+					if e.radius < least then
+						if worst[e.span] == nil then spans[#spans + 1] = e.span end
+						if worst[e.span] == nil or e.radius < plan.edges[worst[e.span]].radius then worst[e.span] = k end
+					end
+				end
+				for _, span in ipairs(spans) do
+					local k = worst[span]
+					local has, unit = shownLength(plan.edges[k].radius)
+					local x, y, z = middle(k)
+					add(k, x, y, z, string.format(tr("curve too tight: %.0f %s, this track needs %.0f %s"), has, unit, (shownLength(least)), unit))
+					curved = true
+				end
+			end
+			if not curved and plan.edges[tight].radius < math.huge
+				and (string.find(said, "curvature", 1, true) or string.find(said, "mmung", 1, true) or string.find(said, "kurve", 1, true)) then
+				local has, unit = shownLength(plan.edges[tight].radius)
+				local x, y, z = middle(tight)
+				add(tight, x, y, z, string.format(tr("the tightest curve: %.0f %s"), has, unit))
+			end
+			-- Its steepest stretch, when the game speaks of the slope or nothing else was found.
+			local slope = string.find(said, "incline", 1, true) or string.find(said, "slope", 1, true) or string.find(said, "steigung", 1, true)
+			if slope or (#out == 0 and plan.edges[steep].maxSlope > slopeLimit() + 1e-4) then
+				local x, y, z = middle(steep)
+				add(steep, x, y, z, string.format(tr("the steepest stretch: %.1f %%"), plan.edges[steep].maxSlope * 100))
+			end
+			-- Nothing named and nothing found: the game is most particular about crossings.
+			if #out == 0 then
+				for k, e in ipairs(plan.edges) do
+					local node = plan.nodes[e.n1]
+					if node.crossing ~= nil then
+						add(k, node.x, node.y, node.z, tr("the game refuses this crossing and gives no reason: try another place or angle, or a bridge"))
+					end
+				end
+			end
+		end)
+		if not ok then warn("search for the fault failed: " .. tostring(err)) end
+		table.sort(out, function(a, b) return a.edge < b.edge end)
+		S.faultKey, S.faults = key, out
+		return out
+	end
+
 	-- ---------------------------------------------------------------- world layer
 
 	local COLORS = {
@@ -2142,7 +2268,7 @@ local function make()
 		if imperial() then return math.floor(kmh / MILE + 0.5), "mph" end
 		return kmh, "km/h"
 	end
-	local function shownLength(metres)
+	shownLength = function(metres)
 		if imperial() then return metres / FOOT, "ft" end
 		return metres, "m"
 	end
@@ -2193,6 +2319,20 @@ local function make()
 				-- At the height the path needs there: red where the path does not reach it.
 				local name = c.short > 0 and "red" or (c.kind == "tunnel" and "tunnel" or "bridge")
 				bag[#bag + 1] = ringEdge(c.x, c.y, c.need, radius * 0.4, color(name), base * 0.6)
+			end
+			-- Where the game refuses the path: that edge of it in red, and a red sign above the place.
+			local marked = {}
+			for _, fault in ipairs(faults()) do
+				marked[fault.edge] = true
+				heights[#heights + 1] = { text = "!", x = fault.x, y = fault.y, z = fault.z, size = radius * 1.1, plate = "red", up = radius * 1.4 }
+			end
+			if next(marked) ~= nil then
+				for _, piece in ipairs(plan.pieces) do
+					if marked[piece.edge] then
+						local viz = lineEdge(piece, color("red"), line * 3)
+						if viz ~= nil then bag[#bag + 1] = viz end
+					end
+				end
 			end
 			-- Two straight sections that meet at an angle: a red ring around their waypoint.
 			for _, index in ipairs(plan.kinks or {}) do
@@ -2395,6 +2535,12 @@ local function make()
 		if S.info ~= nil and #S.info.messages > 0 then
 			bad = true
 			lines[#lines + 1] = tr("Cannot be built: ") .. table.concat(S.info.messages, "; ")
+			-- Where and why, as far as it can be told: the places carry a red sign on the path.
+			local list = faults()
+			for k = 1, math.min(#list, 3) do
+				lines[#lines + 1] = string.format(tr("! Between waypoints %d and %d: %s"), list[k].span, list[k].span + 1, list[k].text)
+			end
+			if #list > 3 then lines[#lines + 1] = string.format(tr("... and %d more places"), #list - 3) end
 		end
 		if leadIndex() ~= nil and not S.busy then
 			lines[#lines + 1] = tr("Click: set the next waypoint. Right click: stop drawing.")
@@ -2994,6 +3140,7 @@ local function make()
 		pointControls = function() return controlsAt() end,
 		pathControls = function() return pathControlsAt() end,
 		hints = function() return S.hints, S.hover end,
+		faults = function() return faults() end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end

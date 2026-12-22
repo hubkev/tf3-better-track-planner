@@ -1440,6 +1440,41 @@ do
 	exports.lead(false)
 end
 
+-- what the game refuses is shown at its place: a red sign on the path, and the section named in words
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.eye = { x = 300, y = 9100, z = 600 }
+	world.nodes[130] = { position = { x = 450, y = 9400, z = 100 } }
+	world.nodes[131] = { position = { x = 450, y = 9600, z = 100 } }
+	world.edges[95] = { roadType = 1, type = 1, node0 = 130, node1 = 131, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
+	click(0, 9500); click(300, 9500); click(600, 9500)
+	world.cursor = { x = 300, y = 9300, z = 100 }
+	frame()
+	local view = parts(frame()).ProposalViewer
+	check(#exports.faults() == 0, "faults: none before the game has spoken")
+	local before = drawn()
+	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Collision" } }, collisionInfo = { collisionEntities = { { entity = 95 } } } })
+	frame()
+	local list = exports.faults()
+	check(#list == 1 and list[1].span == 2 and math.abs(list[1].x - 450) < 10 and near(list[1].y, 9500, 1), "faults: the thing in the way is found on the path, in the second section (" .. #list .. ")")
+	check(string.find(hint(), "! Between waypoints 2 and 3: a bridge is in the way", 1, true) ~= nil, "faults: the tooltip names the section and the reason (" .. hint() .. ")")
+	check(drawn() > before, "faults: a red sign and a red stretch are drawn (" .. before .. " / " .. drawn() .. ")")
+	-- the slope, when the game speaks of it: at the steepest stretch
+	view = parts(frame()).ProposalViewer
+	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Too Much Incline" } }, collisionInfo = { collisionEntities = {} } })
+	frame()
+	list = exports.faults()
+	check(#list == 1 and string.find(list[1].text, "the steepest stretch", 1, true) ~= nil, "faults: the steepest stretch for a slope (" .. (list[1] and list[1].text or "none") .. ")")
+	-- no reason and nothing in the way, and no crossing: only what the game says
+	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
+	frame()
+	check(#exports.faults() == 0 and string.find(hint(), "Cannot be built: Construction Not Possible", 1, true) ~= nil and string.find(hint(), "!", 1, true) == nil, "faults: nothing is made up (" .. hint() .. ")")
+	world.edges[95], world.nodes[130], world.nodes[131] = nil, nil, nil
+	world.eye = eye
+	byKey.tpp_clear.onChangeFn(1)
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))

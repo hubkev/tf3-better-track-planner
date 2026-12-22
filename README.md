@@ -67,6 +67,10 @@ From the Mod Hub in the game, or by hand:
   a waypoint stands on it, not on a bridge, and not at an angle flatter than about 15 degrees: make
   the section a bridge or a tunnel there.
 - Hold the cursor on a button to read what it does.
+- Where the game refuses the path, a red sign with "!" stands on it and that stretch is red.
+  The text at the cursor names the section and the reason: what is in the way, a curve too
+  tight, the steepest stretch. The game itself names no place; where the mod cannot find
+  one, it shows only what the game says.
 - Rings on existing tracks: start or end there to join them.
 - Path colour: green / yellow / red by slope.
 - Tick at the last waypoint: build everything. Cross: drop the path.

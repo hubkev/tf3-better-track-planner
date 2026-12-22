@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "better_track_planner", "content", "better_track_planner", "tp_glyphs.lua")
-CHARS = "0123456789+-.%kmhpft/"
+CHARS = "0123456789+-.%kmhpft/!"
 # The words of the menus: every letter of them, in every language of strings.json, gets a shape.
 WORDS = ["Ground", "Bridge", "Tunnel", "Curve", "Straight", "Parallel"]
 STRINGS = os.path.join(HERE, "..", "better_track_planner", "strings.json")
