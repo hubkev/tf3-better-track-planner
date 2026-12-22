@@ -1439,6 +1439,58 @@ do
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
 	check(exports.leading() == true and exports.pathControls().continue == nil and string.find(tip(), "2 waypoints", 1, true) ~= nil,
 		"continue: takes drawing up again, sets nothing itself, and is gone while drawing")
+	-- While drawing, the section that comes next can be given its kind and shape before its end is
+	-- set: its two buttons stand at the last waypoint, in the row of the others.
+	do
+		local c = exports.spanControls()
+		local row = exports.pathControls()
+		check(c.span2 ~= nil and c.shape2 ~= nil and near(c.span2.z, c.shape2.z, 1e-6) and near(c.span2.z, row.build.z, 1e-6) and c.span2.x < c.shape2.x,
+			"next section: its two buttons at the last waypoint, in one level row with build and discard")
+		world.cursor = aim(c.span2.x, c.span2.y, c.span2.z); frame()
+		check(string.find(hint(), "for the section you draw next", 1, true) ~= nil, "next section: the button says so (" .. hint() .. ")")
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		local m = exports.menuControls()
+		check(m["pick:bridge"] ~= nil, "next section: a click opens its menu, though the section has no end yet")
+		world.cursor = aim(m["pick:bridge"].x, m["pick:bridge"].y, m["pick:bridge"].z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(exports.section(2) == "bridge" and string.find(tip(), "2 waypoints", 1, true) ~= nil, "next section: chosen as a bridge, and no waypoint is set by that")
+		c = exports.spanControls()
+		world.cursor = aim(c.shape2.x, c.shape2.y, c.shape2.z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		m = exports.menuControls()
+		world.cursor = aim(m["pick:straight"].x, m["pick:straight"].y, m["pick:straight"].z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(select(2, exports.section(2)) == "straight", "next section: and straight")
+		-- the path to the cursor is drawn so, and the click that sets its end keeps it
+		world.cursor = { x = 900, y = 8000, z = 100 }; frame()
+		check(exports.leading() == true and select(2, exports.leading()) == 3 and string.find(tip(), "Bridge 400 m", 1, true) ~= nil, "next section: the path to the cursor is a bridge (" .. tip() .. ")")
+		click(900, 8000)
+		check(string.find(tip(), "3 waypoints", 1, true) ~= nil and exports.section(2) == "bridge" and select(2, exports.section(2)) == "straight", "next section: set, it is the bridge that was chosen")
+		check(exports.section(3) == "ground" and select(2, exports.section(3)) == "curve", "next section: the one after it starts as ground and curve again")
+		-- chosen and then not drawn: a right click in the open stops drawing, and the choice goes with it
+		c = exports.spanControls()
+		world.cursor = aim(c.span3.x, c.span3.y, c.span3.z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		m = exports.menuControls()
+		world.cursor = aim(m["pick:tunnel"].x, m["pick:tunnel"].y, m["pick:tunnel"].z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(exports.section(3) == "tunnel", "next section: a tunnel is chosen")
+		world.cursor = { x = 1200, y = 8200, z = 100 }; frame()
+		local t0 = os.clock()
+		while os.clock() - t0 < 0.07 do end
+		mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
+		check(exports.leading() == false and exports.section(3) == "ground" and exports.spanControls().span3 == nil, "next section: not drawn after all, the choice is gone and so are the buttons")
+		-- back to two waypoints and drawing, as the checks after this expect
+		world.cursor = aim(900, 8000, 100); frame()
+		t0 = os.clock()
+		while os.clock() - t0 < 0.07 do end
+		mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
+		choose(1, "ground"); choose(1, "curve")
+		local again = exports.pathControls().continue
+		world.cursor = aim(again.x, again.y, again.z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0)
+		check(string.find(tip(), "2 waypoints", 1, true) ~= nil and exports.leading() == true, "next section: (two waypoints and drawing again)")
+	end
 	-- rings on existing tracks show only while a waypoint is about to be set
 	do
 		local function wait()

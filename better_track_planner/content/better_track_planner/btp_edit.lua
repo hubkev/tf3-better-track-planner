@@ -93,10 +93,29 @@ return function(B)
 	end
 	local function spanOf(control) return numbered(control, SPAN) end
 	local function shapeOf(control) return numbered(control, SHAPE) end
+	-- Whether there is a section after waypoint `index`: one that is set, or, while drawing, the one
+	-- that is about to be drawn from the last waypoint. That one can be given its kind and shape
+	-- before its end is set.
+	local function hasSection(index)
+		if S.points[index] == nil then return false end
+		local after = S.points[index + 1]
+		if after ~= nil and not after.lead then return true end
+		return S.leading == true and index == realCount()
+	end
+
 	local function spanControlsAt()
 		local plan = currentPlan()
-		if plan == nil then return nil end
 		local out = {}
+		-- While drawing: the two buttons of the section that comes next, at the last waypoint in the
+		-- row of its other buttons, where they stay while the end of the section follows the cursor.
+		local last = realCount()
+		local tail = S.points[last]
+		if S.leading and tail ~= nil and tail.ex ~= nil and not S.busy then
+			local r = markerRadius()
+			out[SPAN .. last] = F.onBoard(tail.ex, tail.ey, tail.ez, r * 4.2, -r * 3.2)
+			out[SHAPE .. last] = F.onBoard(tail.ex, tail.ey, tail.ez, r * 6.1, -r * 3.2)
+		end
+		if plan == nil then return out end
 		-- Two buttons of SPAN_BUTTON marker radii, side by side in one level row.
 		local r = markerRadius()
 		local half, shift = r * SPAN_BUTTON * 0.95, r * SPAN_BUTTON * 1.05
@@ -122,7 +141,7 @@ return function(B)
 	local function menuChoices()
 		local menu = S.menu
 		local p = menu and S.points[menu.index]
-		if p == nil or S.points[menu.index + 1] == nil then return nil end
+		if p == nil or not hasSection(menu.index) then return nil end
 		if menu.what == "kind" then return { "ground", "bridge", "tunnel" }, p.seg or "ground" end
 		local choices = { "curve", "straight" }
 		-- Following a track is only on offer where the section can.
@@ -318,7 +337,7 @@ return function(B)
 	-- Makes the section after waypoint `index` the ground (nil), a "bridge" or a "tunnel".
 	local function setSpan(index, kind)
 		local p = S.points[index]
-		if p == nil or S.points[index + 1] == nil or S.busy then return end
+		if p == nil or not hasSection(index) or S.busy then return end
 		if kind == "ground" then kind = nil end
 		if p.seg == kind then return end
 		p.seg = kind
@@ -345,7 +364,7 @@ return function(B)
 	-- following the track beside it, then a curve again.
 	local function toggleStraight(index)
 		local p = S.points[index]
-		if p == nil or S.points[index + 1] == nil or S.busy then return end
+		if p == nil or not hasSection(index) or S.busy then return end
 		if p.follow then
 			p.follow = nil
 		elseif p.straight then
@@ -361,7 +380,7 @@ return function(B)
 	-- Makes the section after waypoint `index` a "curve", "straight" or "parallel" to the track beside it.
 	local function setShape(index, shape)
 		local p = S.points[index]
-		if p == nil or S.points[index + 1] == nil or S.busy then return end
+		if p == nil or not hasSection(index) or S.busy then return end
 		if shape == "parallel" and not canFollow(index) then return end
 		p.straight = shape == "straight" or nil
 		p.follow = shape == "parallel" or nil
@@ -376,6 +395,7 @@ return function(B)
 
 	B.aboveGround, B.pickPoint, B.controlsAt, B.SPAN_BUTTON = aboveGround, pickPoint, controlsAt, SPAN_BUTTON
 	B.spanOf, B.shapeOf, B.spanControlsAt, B.PICK = spanOf, shapeOf, spanControlsAt, PICK
+	B.hasSection = hasSection
 	B.pickOf, B.menuChoices, B.menuControlsAt, B.menuUnder = pickOf, menuChoices, menuControlsAt, menuUnder
 	B.pathControlsAt, B.controlUnder, B.pickCurve, B.removePoint = pathControlsAt, controlUnder, pickCurve, removePoint
 	B.clearPath, B.setHeight, B.proposeFollow, B.moveLead = clearPath, setHeight, proposeFollow, moveLead

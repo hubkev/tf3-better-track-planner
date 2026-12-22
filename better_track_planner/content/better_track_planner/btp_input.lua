@@ -23,6 +23,7 @@ return function(B)
 	local refreshPreview, takeProposalData, refreshHints, faults = B.refreshPreview, B.takeProposalData, B.refreshHints, B.faults
 	local cameraBasis, board, shownSpeed, heightText = B.cameraBasis, B.board, B.shownSpeed, B.heightText
 	local overlay = B.overlay
+	local hasSection = B.hasSection
 
 	-- The control the cursor is on, and the waypoint it is on. A waypoint nearer to the cursor than the
 	-- control goes first: seen from far away they lie close together.
@@ -63,8 +64,10 @@ return function(B)
 		elseif choice == "parallel" then
 			return tr("Parallel: follows the track or street beside it.")
 		elseif spanOf(control) ~= nil then
+			if S.leading and spanOf(control) == realCount() then return tr("Click: choose ground, bridge or tunnel for the section you draw next.") end
 			return tr("Click: choose ground, bridge or tunnel for this section.")
 		elseif shapeOf(control) ~= nil then
+			if S.leading and shapeOf(control) == realCount() then return tr("Click: choose the shape of the section you draw next.") end
 			return tr("Click: choose the shape of this section.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
@@ -364,6 +367,10 @@ return function(B)
 					elseif S.leading then
 						S.leading = false
 						dropLead()
+						-- what was chosen for a section that is not drawn after all goes with it
+						local tail = S.points[#S.points]
+						if tail ~= nil then tail.seg, tail.straight, tail.follow = nil, nil, nil end
+						bump()
 						S.lastRemove = os.clock()
 					end
 				end
@@ -462,7 +469,7 @@ return function(B)
 			dropLead()
 		end
 		-- An open menu whose section is gone closes.
-		if S.menu ~= nil and S.points[S.menu.index + 1] == nil then
+		if S.menu ~= nil and not hasSection(S.menu.index) then
 			S.menu = nil
 			redraw()
 		end

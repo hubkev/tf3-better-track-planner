@@ -47,6 +47,8 @@ From the Mod Hub in the game, or by hand:
   you change it, no click in the open sets a waypoint, and no rings show on existing tracks.
   The plus beside the tick at the last waypoint takes drawing up again. Close to the last
   waypoint the path does not lead to the cursor, so its buttons can be reached.
+  While you draw, the two buttons of the section that comes next stand at the last waypoint:
+  choose bridge or tunnel, straight or curve, before you set its end.
   A right click in the open does nothing else; Esc closes the tool.
 - Zoomed in, a waypoint also snaps beside a street, where a track along its edge lies.
 - A waypoint set beside the same run of track or street as the one before it makes the section

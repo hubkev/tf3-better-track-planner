@@ -90,7 +90,9 @@
         "the steepest stretch: %.1f %%": "the steepest stretch: %.1f %%",
         "the game refuses this crossing and gives no reason: try another place or angle, or a bridge": "the game refuses this crossing and gives no reason: try another place or angle, or a bridge",
         "! Between waypoints %d and %d: %s": "! Between waypoints %d and %d: %s",
-        "... and %d more places": "... and %d more places"
+        "... and %d more places": "... and %d more places",
+        "Click: choose ground, bridge or tunnel for the section you draw next.": "Click: choose ground, bridge or tunnel for the section you draw next.",
+        "Click: choose the shape of the section you draw next.": "Click: choose the shape of the section you draw next."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -183,6 +185,8 @@
         "the steepest stretch: %.1f %%": "das steilste Stück: %.1f %%",
         "the game refuses this crossing and gives no reason: try another place or angle, or a bridge": "das Spiel lehnt diese Kreuzung ohne Grund ab: andere Stelle oder anderen Winkel versuchen, oder eine Brücke",
         "! Between waypoints %d and %d: %s": "! Zwischen Wegpunkt %d und %d: %s",
-        "... and %d more places": "... und %d weitere Stellen"
+        "... and %d more places": "... und %d weitere Stellen",
+        "Click: choose ground, bridge or tunnel for the section you draw next.": "Klick: Gelände, Brücke oder Tunnel für den Abschnitt wählen, den du als Nächstes zeichnest.",
+        "Click: choose the shape of the section you draw next.": "Klick: Form des Abschnitts wählen, den du als Nächstes zeichnest."
     }
 }
