@@ -324,6 +324,8 @@ return function(B)
 				-- with its button at the last waypoint.
 				if S.lead and not S.leading and realCount() >= 1 then return end
 				point = { x = pos.x, y = pos.y }
+				-- The end of a straight section from a waypoint that has its direction lies on its line.
+				point.x, point.y = F.onLine(#S.points, pos.x, pos.y)
 				-- A new waypoint after a raised or lowered one continues at that height: a bridge stays level.
 				local last = S.points[#S.points]
 				if last ~= nil and last.z ~= nil then setHeight(point, last.z, 0.25) end
@@ -339,7 +341,7 @@ return function(B)
 			point.snap, point.side = snapsAt(point.x, point.y)
 			if point.follow then point.snap, point.side = nil, sideAt(point.x, point.y, true) end
 			if point.side ~= nil then point.z = nil end
-			S.drag = { mode = "move", ox = 0, oy = 0 }
+			S.drag = { mode = "move", ox = point.x - pos.x, oy = point.y - pos.y }
 		end
 		S.selected, S.dragging = index, true
 		bump()

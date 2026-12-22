@@ -1744,6 +1744,42 @@ do
 	check(select(2, exports.leading()) == 3 and shapeUpTo(2) == set, "lock: the section is as it was set, whatever the cursor does")
 	click(700, 10800)
 	check(string.find(tip(), "3 waypoints", 1, true) ~= nil and shapeUpTo(2) == set, "lock: and when the next waypoint is set")
+	-- the very first section too: one waypoint is set, and the section from it can be chosen
+	byKey.tpp_clear.onChangeFn(1)
+	click(0, 11000)
+	frame()
+	local first = exports.spanControls()
+	check(first.span1 ~= nil and first.shape1 ~= nil and near(first.span1.z, first.shape1.z, 1e-6), "next section: the buttons stand at the first waypoint too")
+	press(first.shape1)
+	local m1 = exports.menuControls()
+	check(m1["pick:straight"] ~= nil, "next section: the menu of the first section opens")
+	press(m1["pick:straight"])
+	check(select(2, exports.section(1)) == "straight" and exports.leading() == true and string.find(tip(), "1 waypoint", 1, true) ~= nil, "next section: the first section is chosen straight, nothing is set by that (" .. tip() .. ")")
+	world.cursor = { x = 300, y = 11100, z = 100 }; frame()
+	click(300, 11100)
+	check(select(2, exports.section(1)) == "straight", "next section: and it is set straight")
+	-- from a track the path leaves the way the track runs: a straight first section puts its end on that line
+	byKey.tpp_clear.onChangeFn(1)
+	world.nodes[220] = { position = { x = 0, y = 11000, z = 100 } }
+	world.nodes[221] = { position = { x = -100, y = 11000, z = 100 } }
+	world.edges[190] = { roadType = 1, type = 0, node0 = 221, node1 = 220, objects = {}, tangent0 = { x = 100, y = 0, z = 0 }, tangent1 = { x = 100, y = 0, z = 0 } }
+	click(0, 11000); frame()
+	local docked = exports.spanControls()
+	check(docked.span1 ~= nil and docked.shape1 ~= nil, "next section: the buttons stand at a first waypoint on a track")
+	world.cursor = { x = 300, y = 11100, z = 100 }; frame()
+	local bent = exports.plan()
+	check(bent ~= nil and bent.minRadius < 1e5, "next section: (from a track to the side it is a curve)")
+	press(exports.spanControls().shape1)
+	press(exports.menuControls()["pick:straight"])
+	world.cursor = { x = 300, y = 11100, z = 100 }; frame()
+	local line = exports.plan()
+	local endNode = line.nodes[#line.nodes]
+	check(near(endNode.x, 300, 0.01) and near(endNode.y, 11000, 0.01) and line.minRadius > 1e5, "next section: straight from a track, the path runs on in the track's line (" .. endNode.x .. ", " .. endNode.y .. ")")
+	click(300, 11100)
+	line = exports.plan()
+	endNode = line.nodes[#line.nodes]
+	check(string.find(tip(), "2 waypoints", 1, true) ~= nil and near(endNode.x, 300, 0.01) and near(endNode.y, 11000, 0.01), "next section: and its end is set on that line")
+	world.edges[190], world.nodes[220], world.nodes[221] = nil, nil, nil
 	exports.lead(false)
 	byKey.tpp_clear.onChangeFn(1)
 	world.eye = eye

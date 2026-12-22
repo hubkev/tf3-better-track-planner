@@ -49,6 +49,8 @@ From the Mod Hub in the game, or by hand:
   waypoint the path does not lead to the cursor, so its buttons can be reached.
   While you draw, the two buttons of the section that comes next stand at the last waypoint:
   choose bridge or tunnel, straight or curve, before you set its end.
+  From a track the path leaves the way the track runs: chosen straight, the section runs on in
+  the track's line, and its end is put on that line.
   A right click in the open does nothing else; Esc closes the tool.
 - **Lock a section**: the padlock beside a section keeps it exactly as it is. Its two waypoints stay
   where they are and the path runs through them as before, whatever you change elsewhere. A click

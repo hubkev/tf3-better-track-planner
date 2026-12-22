@@ -264,6 +264,32 @@ return function(B)
 		return best
 	end
 
+	-- Where the end of a straight section goes that starts at waypoint `index`, when (x, y) is asked
+	-- for. A waypoint docked to a track, beside one or at a locked section has its direction: the path
+	-- leaves it that way, so a section from it is straight only if its end lies on that line. The
+	-- place is put on the line. Any other waypoint turns as the section needs: the place stays.
+	B.F.onLine = function(index, x, y)
+		local p = S.points[index]
+		if p == nil or p.ex == nil or not p.straight or p.follow then return x, y end
+		local toX, toY = x - p.ex, y - p.ey
+		local dx, dy
+		if p.hold ~= nil then
+			dx, dy = p.hold.dx, p.hold.dy
+		elseif p.side ~= nil then
+			local sign = (toX * p.side.tx + toY * p.side.ty) >= 0 and 1 or -1
+			dx, dy = p.side.tx * sign, p.side.ty * sign
+		elseif index == 1 and p.snap ~= nil then
+			local e = bestExit(p.snap, toX, toY)
+			if e ~= nil then dx, dy = e.x, e.y end
+		end
+		if dx == nil then return x, y end
+		local l = math.sqrt(dx * dx + dy * dy)
+		if l < 1e-6 then return x, y end
+		dx, dy = dx / l, dy / l
+		local t = math.max(toX * dx + toY * dy, 1)
+		return p.ex + dx * t, p.ey + dy * t
+	end
+
 	-- The sections that follow the track beside them, by the waypoint they start at: { vias, from, to }
 	-- (see followVias). A section that is asked to and cannot is an ordinary curve again.
 	local function follows()

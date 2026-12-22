@@ -315,10 +315,13 @@ return function(B)
 		if p == nil then
 			p = { lead = true }
 			S.points[#S.points + 1] = p
-		elseif math.abs(pos.x - p.x) <= 0.2 and math.abs(pos.y - p.y) <= 0.2 then
+		elseif math.abs(pos.x - p.askX) <= 0.2 and math.abs(pos.y - p.askY) <= 0.2 then
 			return
 		end
-		p.x, p.y, p.z = pos.x, pos.y, nil
+		-- asked for under the cursor; a straight section may put it elsewhere
+		p.askX, p.askY = pos.x, pos.y
+		p.x, p.y = F.onLine(#S.points - 1, pos.x, pos.y)
+		p.z = nil
 		local last = S.points[#S.points - 1]
 		if last ~= nil and last.z ~= nil then setHeight(p, last.z, 0.25) end
 		p.snap, p.side = snapsAt(p.x, p.y)
