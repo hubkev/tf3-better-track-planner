@@ -631,7 +631,7 @@ function M.plan(points, opts, heightAt)
 				local c = cuts[part + 1]
 				local q = plan.nodes[node]
 				q.x, q.y, q.z = c.x, c.y, c.z
-				q.crossing = { edge = c.edge, u = c.u, node = c.node }
+				q.crossing = { edge = c.edge, u = c.u, node = c.node, sin = c.sin, d0 = c.d0, d1 = c.d1, what = c.what }
 			end
 			local a, b = plan.nodes[last], plan.nodes[node]
 			local edge = { n0 = last, n1 = node, length = b.s - a.s, span = pts[i].index, kind = "ground", maxSlope = 0 }

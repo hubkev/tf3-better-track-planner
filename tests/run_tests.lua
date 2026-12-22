@@ -1437,69 +1437,36 @@ do
 	exports.lead(false)
 end
 
--- A crossing the game refuses, with nothing in the way: once the path rests, other lengths of the
--- path's edges at the crossing are put to the game's check, and the first it accepts stays.
+-- A level crossing the game refuses with nothing in the way: too close to the end of its piece of
+-- street for its angle, and the text says how far it has to be.
 do
 	byKey.tpp_clear.onChangeFn(1)
 	world.nodes[140] = { position = { x = 300, y = 9900, z = 100 } }
 	world.nodes[141] = { position = { x = 300, y = 10100, z = 100 } }
 	world.edges[97] = { roadType = 0, type = 0, town = true, node0 = 140, node1 = 141, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
-	local function atCrossing(proposal)
-		local meet, lengths = nil, {}
-		for _, nd in ipairs(proposal.streetProposal.nodesToAdd) do
-			if near(nd.comp.position.x, 300, 1e-6) and near(nd.comp.position.y, 10000, 1e-6) then meet = nd.entity end
-		end
-		for _, e in ipairs(proposal.streetProposal.edgesToAdd) do
-			if e.type == 1 and (e.comp.node0 == meet or e.comp.node1 == meet) then
-				lengths[#lengths + 1] = geo.edgeLength(e.comp.position0, e.comp.tangent0, e.comp.position1, e.comp.tangent1)
-			end
-		end
-		return lengths
-	end
-	-- this game takes the crossing only with edges of 60 m
-	world.verdict = function(proposal)
-		local l = atCrossing(proposal)
-		local good = #l == 2 and near(l[1], 60, 0.1) and near(l[2], 60, 0.1)
-		return { errorState = { messages = good and {} or { "Construction Not Possible" } } }
-	end
-	click(0, 10000); click(600, 10000)
+	local eye = world.eye
+	world.eye = { x = 300, y = 9500, z = 700 }
+	-- at 45 degrees, 20 m from the street's end: 17.5 / tan(45) + 2.6 = 20.1 m are needed
+	click(180, 9800); click(420, 10040)
 	world.cursor = { x = 300, y = 9700, z = 100 }
 	frame()
 	local view = parts(frame()).ProposalViewer
-	local usual = atCrossing(view.simpleProposal)
-	check(#usual == 2 and usual[1] > 30 and usual[1] < 45, "crossing trial: first the usual length of edge (" .. tostring(usual[1]) .. ")")
-	world.checked = 0
 	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
 	frame()
-	check(world.checked == 0, "crossing trial: not while the path has just changed")
-	local t0 = os.clock()
-	while os.clock() - t0 < 0.35 do end
-	frame(); frame()
-	local now = atCrossing(parts(frame()).ProposalViewer.simpleProposal)
-	check(world.checked == 2 and #now == 2 and near(now[1], 60, 0.1) and near(now[2], 60, 0.1), "crossing trial: lengths are put to the game until it accepts one, and that one stays (" .. world.checked .. " checks, " .. tostring(now[1]) .. ")")
-	-- a game that takes none: the path stays as it was, and it is not asked again for the same path
-	world.verdict = function() return { errorState = { messages = { "Construction Not Possible" } } } end
-	byKey.tpp_clear.onChangeFn(1)
-	click(0, 10000); click(600, 10000)
-	frame()
-	view = parts(frame()).ProposalViewer
-	world.checked = 0
-	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
-	t0 = os.clock()
-	while os.clock() - t0 < 0.35 do end
-	frame(); frame()
-	view = parts(frame()).ProposalViewer
-	now = atCrossing(view.simpleProposal)
-	check(world.checked == 3 and #now == 2 and now[1] > 30 and now[1] < 45, "crossing trial: none accepted, the usual length stays (" .. world.checked .. " checks)")
-	view.onCreateProposalData({ costs = 2, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
-	t0 = os.clock()
-	while os.clock() - t0 < 0.35 do end
-	frame(); frame()
-	check(world.checked == 3, "crossing trial: the same path is not tried twice")
 	local list = exports.faults()
-	check(#list == 1 and string.find(list[1].text, "refuses this crossing", 1, true) ~= nil, "crossing trial: then the crossing is marked as what the game refuses")
-	world.verdict = nil
+	check(#list == 1 and string.find(list[1].text, "has to be 20 m from the end of this piece of street, it is 20 m", 1, true) ~= nil and near(list[1].x, 300, 1e-6) and near(list[1].y, 9920, 0.5),
+		"crossing too near the end: marked at the crossing, with the room it needs (" .. (list[1] and list[1].text or "none") .. ")")
+	-- with room enough, the game's refusal has no known reason: said so, and no room is made up
+	byKey.tpp_clear.onChangeFn(1)
+	click(100, 9800); click(500, 10200)
+	frame()
+	view = parts(frame()).ProposalViewer
+	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
+	frame()
+	list = exports.faults()
+	check(#list == 1 and string.find(list[1].text, "gives no reason", 1, true) ~= nil, "crossing with room: the refusal is passed on as it is (" .. (list[1] and list[1].text or "none") .. ")")
 	world.edges[97], world.nodes[140], world.nodes[141] = nil, nil, nil
+	world.eye = eye
 	byKey.tpp_clear.onChangeFn(1)
 end
 
