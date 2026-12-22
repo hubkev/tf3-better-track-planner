@@ -99,7 +99,7 @@ local function make()
 	local SNAP_MIN = 8          -- smallest reach of docking, metres; it grows with the camera height
 	local SPLIT_MIN = 6         -- a dock on a track keeps this distance to the ends of that track, metres
 	local HINT_MAX = 40         -- most dock hints drawn at once
-	local STREET_GAP = 0.5      -- between the edge of a street and the bed of a track beside it, metres
+	local STREET_GAP = 1.0      -- between the edge of a street and the bed of a track beside it, metres
 	local CROSSING_BAND, CROSSING_END = 17.5, 2.6   -- the room a level crossing needs from the ends of its street (see faults)
 	local LEAD_START = 7        -- the path leads to the cursor only this many marker radii away from the last waypoint
 	local SIDE_ZOOM = 2         -- a waypoint snaps beside a track while a marker is at most this many track distances wide
@@ -542,20 +542,30 @@ local function make()
 	end
 
 	-- The tracks near (x, y): { id, p0, t0, p1, t1 } each.
-	-- Half the width of a street, from its lanes.
-	local function halfWidth(edge)
-		local half = 0
+	-- Half the width of a street: its lanes lie side by side, from left to right, so their widths
+	-- add up. (A lane's `offset` is not its place across the street: taking it so put the track on
+	-- the street's edge.) Said once for each street in the debug log.
+	local widthSaid = {}
+	local function halfWidth(edge, id)
+		local half, count = 0, 0
 		pcall(function()
 			local lanes = edge.laneConfigs
-			local sum = 0
+			local sum, reach = 0, 0
 			for k = 1, #lanes do
 				local lane = lanes[k]
-				sum = sum + (lane.width or 0)
-				if type(lane.offset) == "number" then half = math.max(half, math.abs(lane.offset) + (lane.width or 0) / 2) end
+				local width = type(lane.width) == "number" and lane.width or 0
+				sum = sum + width
+				if type(lane.offset) == "number" then reach = math.max(reach, math.abs(lane.offset) + width / 2) end
+				count = count + 1
 			end
-			if half <= 0 then half = sum / 2 end
+			half = math.max(sum / 2, reach)
 		end)
-		if half <= 0 then half = 4 end
+		local known = half > 0
+		if not known then half = 6 end
+		if id ~= nil and not widthSaid[id] and debugOn() then
+			widthSaid[id] = true
+			say(string.format("street %s: half width %.1f m %s", tostring(id), half, known and ("from " .. count .. " lanes") or "(lanes not readable, assumed)"))
+		end
 		return half
 	end
 
@@ -573,7 +583,7 @@ local function make()
 				if p0 ~= nil and (track or edge.type == api.type.enum.BaseEdgeType.NORMAL) then
 					out[#out + 1] = {
 						id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1, track = track,
-						d = track and td or halfWidth(edge) + td / 2 + STREET_GAP,
+						d = track and td or halfWidth(edge, id) + td / 2 + STREET_GAP,
 					}
 				end
 			end
@@ -1770,6 +1780,29 @@ local function make()
 			local reach = markerRadius() * 12
 			if reach < 80 then reach = 80 elseif reach > 400 then reach = 400 end
 			hints = trackNodesNear(pos.x, pos.y, reach)
+			-- Beside the streets near the cursor, on both sides: where a track along the street lies
+			-- and a waypoint holds on. Only while the camera is close enough for that.
+			local td = trackDistance()
+			if markerRadius() <= td * SIDE_ZOOM then
+				pcall(function()
+					for _, t in ipairs(tracksAround(pos.x, pos.y, math.min(reach, 150))) do
+						if not t.track then
+							for _, u in ipairs({ 0, 0.5, 1 }) do
+								local q, der = geo.edgeAt(t.p0, t.t0, t.p1, t.t1, u)
+								local l = math.sqrt(der.x * der.x + der.y * der.y)
+								if l > 1e-6 and #hints < HINT_MAX then
+									for _, sign in ipairs({ 1, -1 }) do
+										hints[#hints + 1] = {
+											node = t.id * 8 + u * 4 + sign, beside = true,
+											x = q.x - der.y / l * sign * t.d, y = q.y + der.x / l * sign * t.d, z = q.z,
+										}
+									end
+								end
+							end
+						end
+					end
+				end)
+			end
 			-- The next press, or the waypoint in the hand, would dock here.
 			local dock, side = snapsAt(pos.x, pos.y)
 			if side ~= nil then

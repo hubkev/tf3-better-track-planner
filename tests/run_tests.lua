@@ -1001,27 +1001,40 @@ do
 	click(100, 7004)
 	check(string.find(tip(), "beside", 1, true) == nil, "beside: not from far away (" .. tip() .. ")")
 	camera.getHeightAboveTerrain = height
-	-- Beside a street: its lanes make it 6 m wide, so a track beside it lies 3 + 2.5 + 0.5 = 6 m from
+	-- Beside a street: its lanes make it 6 m wide, so a track beside it lies 3 + 2.5 + 1 = 6.5 m from
 	-- its middle. Two waypoints there, and the section between them follows the street.
 	byKey.tpp_clear.onChangeFn(1)
 	world.nodes[110] = { position = { x = 0, y = 7300, z = 103 } }
 	world.nodes[111] = { position = { x = 200, y = 7300, z = 103 } }
 	world.nodes[112] = { position = { x = 400, y = 7300, z = 103 } }
-	local lanes = { { width = 3, offset = -1.5 }, { width = 3, offset = 1.5 } }
+	local lanes = { { width = 1, offset = 0 }, { width = 2, offset = 0 }, { width = 2, offset = 0 }, { width = 1, offset = 0 } }
 	world.edges[85] = { roadType = 0, type = 0, town = true, node0 = 110, node1 = 111, objects = {}, laneConfigs = lanes, tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 200, y = 0, z = 0 } }
 	world.edges[86] = { roadType = 0, type = 0, town = true, node0 = 111, node1 = 112, objects = {}, laneConfigs = lanes, tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 200, y = 0, z = 0 } }
 	world.joints = true
-	click(50, 7305); click(350, 7307.5)
+	-- rings beside the street, on both sides, show where a waypoint would hold on
+	world.cursor = { x = 60, y = 7310, z = 103 }
+	local tw = os.clock()
+	while os.clock() - tw < 0.15 do end
+	frame(); frame()
+	local besides, onSide = 0, 0
+	for _, h in ipairs((exports.hints())) do
+		if h.beside then
+			besides = besides + 1
+			if near(math.abs(h.y - 7300), 6.5, 1e-6) and near(h.z, 103, 1e-6) then onSide = onSide + 1 end
+		end
+	end
+	check(besides >= 6 and onSide == besides, "beside a street: rings on both sides of it, where a track would lie (" .. besides .. ", " .. onSide .. ")")
+	click(50, 7305.5); click(350, 7308)
 	check(string.find(tip(), "Waypoint 2: beside the existing street", 1, true) ~= nil, "beside a street: a waypoint holds on beside it (" .. tip() .. ")")
 	check(select(2, exports.section(1)) == "parallel", "beside a street: the section between two such waypoints follows the street")
 	byKey.tpp_build.onChangeFn(1)
 	local sp12 = world.sent[#world.sent].cmd.proposal.streetProposal
 	local worst2, level = 0, true
 	for _, nd in ipairs(sp12.nodesToAdd) do
-		worst2 = math.max(worst2, math.abs(nd.comp.position.y - 7306))
+		worst2 = math.max(worst2, math.abs(nd.comp.position.y - 7306.5))
 		if not near(nd.comp.position.z, 103, 1e-6) then level = false end
 	end
-	check(worst2 < 1e-6 and level and sp12.edgesToRemove == nil, "beside a street: the track is built 6 m from its middle, at its height, and the street stays (" .. worst2 .. ")")
+	check(worst2 < 1e-6 and level and sp12.edgesToRemove == nil, "beside a street: the track is built 6.5 m from its middle, at its height, and the street stays (" .. worst2 .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
 	-- on the street itself, or far from it, nothing holds on
 	byKey.tpp_clear.onChangeFn(1)
