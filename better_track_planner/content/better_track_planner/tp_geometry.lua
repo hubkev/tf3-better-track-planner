@@ -396,7 +396,7 @@ function M.plan(points, opts, heightAt)
 	-- Level crossings: the streets that the path crosses on the ground, outside the sections. Each is
 	-- { t, s, x, y, z (on the street), edge, u, sin }, by span. One too close to a waypoint, to another
 	-- crossing or to an end of its street gets no node: there is no room for the pieces.
-	local onStreet, levelAll, sharedNodes = {}, {}, {}
+	local onStreet, levelAll, sharedNodes, refused = {}, {}, {}, {}
 	if opts.levelCrossings and opts.curves ~= nil then
 		local lines, whole = {}, {}
 		for i = 1, n - 1 do
@@ -425,27 +425,44 @@ function M.plan(points, opts, heightAt)
 				local curve = c.curve
 				local streetLength = M.edgeLength(curve.p0, curve.t0, curve.p1, curve.t1)
 				local before = list[#list]
-				if c.sin >= M.CROSSING_SIN and s - knots[i] >= M.CROSSING_ROOM and knots[i + 1] - s >= M.CROSSING_ROOM
-					and (before == nil or s - before.s >= M.CROSSING_GAP) then
+				-- Why a crossing gets no node is kept for the log (plan.refusedCrossings).
+				local d0, d1 = c.u * streetLength, (1 - c.u) * streetLength
+				local why, q, at
+				if curve.blocked ~= nil then
+					why = curve.blocked
+				elseif c.sin < M.CROSSING_SIN then
+					why = "angle too flat"
+				elseif s - knots[i] < M.CROSSING_ROOM or knots[i + 1] - s < M.CROSSING_ROOM then
+					why = "closer than " .. M.CROSSING_ROOM .. " m to a waypoint"
+				elseif before ~= nil and s - before.s < M.CROSSING_GAP then
+					why = before.node ~= nil and before.node == ((d0 <= d1 and curve.n0 or curve.n1) or {}).id and "same node" or "too close to the crossing before it"
+				elseif math.min(d0, d1) < M.NODE_SHARE then
 					-- Close to an end of the street or track, the crossing is at the node that is there
 					-- already, as the game's own tool lays it, if the node can take it (curve.n0, n1:
-					-- { id, x, y, z, through }). Elsewhere the street or track gets a new node.
-					local d0, d1 = c.u * streetLength, (1 - c.u) * streetLength
-					local q, at
-					if math.min(d0, d1) < M.NODE_SHARE then
-						local nd = d0 <= d1 and curve.n0 or curve.n1
-						if nd ~= nil and nd.through and not sharedNodes[nd.id] then
-							q, at = nd, nd.id
-							sharedNodes[nd.id] = true
-						end
+					-- { id, x, y, z, through, why }). Elsewhere the street or track gets a new node.
+					local nd = d0 <= d1 and curve.n0 or curve.n1
+					if nd == nil then
+						why = "at a node that could not be read"
+					elseif sharedNodes[nd.id] then
+						why = "same node"
+					elseif not nd.through then
+						why = "at node " .. tostring(nd.id) .. ": " .. tostring(nd.why)
 					else
-						q = M.edgeAt(curve.p0, curve.t0, curve.p1, curve.t1, c.u)
+						q, at = nd, nd.id
+						sharedNodes[nd.id] = true
 					end
-					if q ~= nil then
-						local entry = { t = c.t, s = s, x = q.x, y = q.y, z = q.z, edge = c.id, u = c.u, node = at, sin = c.sin, what = c.what }
-						list[#list + 1] = entry
-						levelAll[#levelAll + 1] = entry
-					end
+				else
+					q = M.edgeAt(curve.p0, curve.t0, curve.p1, curve.t1, c.u)
+				end
+				if q ~= nil then
+					local entry = {
+						t = c.t, s = s, x = q.x, y = q.y, z = q.z, edge = c.id, u = c.u, node = at, sin = c.sin, what = c.what,
+						d0 = d0, d1 = d1,
+					}
+					list[#list + 1] = entry
+					levelAll[#levelAll + 1] = entry
+				elseif why ~= "same node" then
+					refused[#refused + 1] = { edge = c.id, what = c.what, why = why, sin = c.sin, d0 = d0, d1 = d1, x = c.x, y = c.y }
 				end
 			end
 			onStreet[i] = list
@@ -537,7 +554,7 @@ function M.plan(points, opts, heightAt)
 	local plan = {
 		nodes = {}, edges = {}, pieces = {},
 		length = knots[n], maxSlope = 0, bridgeLength = 0, tunnelLength = 0, limit = maxSlope,
-		crossings = allCrossings, minRadius = math.huge, speeds = {}, slopes = {}, levelCrossings = levelAll,
+		crossings = allCrossings, minRadius = math.huge, speeds = {}, slopes = {}, levelCrossings = levelAll, refusedCrossings = refused,
 		kinks = {},
 	}
 	-- The waypoints where two straight spans meet at an angle, by their place in the input.

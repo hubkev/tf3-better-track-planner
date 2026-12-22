@@ -778,7 +778,9 @@ local function make()
 					local info = false
 					local node = component(id, "BASE_NODE")
 					local segments = api.engine.system.streetSystem.getNodeSegments(id)
-					if node ~= nil and segments ~= nil and #segments == 2 then
+					if node ~= nil and segments ~= nil and #segments ~= 2 then
+						info = { id = id, x = node.position.x, y = node.position.y, z = node.position.z, through = false, why = #segments .. " edges meet there" }
+					elseif node ~= nil and segments ~= nil then
 						local arms, plain = {}, true
 						for k = 1, 2 do
 							local e = component(segments[k], "BASE_EDGE")
@@ -792,9 +794,12 @@ local function make()
 								arms[k] = { x = sign * t.x / length, y = sign * t.y / length }
 							end
 						end
+						local cos = plain and arms[1].x * arms[2].x + arms[1].y * arms[2].y or nil
 						info = {
 							id = id, x = node.position.x, y = node.position.y, z = node.position.z,
-							through = plain and arms[1].x * arms[2].x + arms[1].y * arms[2].y < -0.985,
+							through = plain and cos < -0.985,
+							why = not plain and "a street meets a track there, or something stands on an edge, or it is on a bridge or in a tunnel"
+								or string.format("a corner of %.0f deg", 180 - math.deg(math.acos(math.max(-1, math.min(1, cos))))),
 						}
 					end
 					ends[id] = info
@@ -811,11 +816,13 @@ local function make()
 							local edge = component(id, "BASE_EDGE")
 							if edge ~= nil and not (kind == "bridge" and edge.type == types.TUNNEL)
 								and not (kind == "tunnel" and edge.type == types.BRIDGE)
-								and not (kind == "ground" and (edge.type ~= types.NORMAL or #(edge.objects or {}) > 0)) then
+								and not (kind == "ground" and edge.type ~= types.NORMAL) then
 								local p0, t0, p1, t1 = edgeCurve(edge)
 								if p0 ~= nil then
 									curves[#curves + 1] = {
 										p0 = p0, t0 = t0, p1 = p1, t1 = t1, id = id,
+										-- An edge with a signal, a stop or a sign on it is not laid again in parts.
+										blocked = kind == "ground" and #(edge.objects or {}) > 0 and (#edge.objects .. " signal(s), stop(s) or sign(s) on it") or nil,
 										n0 = kind == "ground" and endNode(edge.node0, edge) or nil,
 										n1 = kind == "ground" and endNode(edge.node1, edge) or nil,
 										what = (isTrack(edge) and "track" or "street")
@@ -874,7 +881,22 @@ local function make()
 						tostring(c.what), tostring(c.id), c.z, terrainZ(c.x, c.y), c.need or 0, c.have or 0)
 				end
 				for _, c in ipairs(plan.levelCrossings or {}) do
-					parts[#parts + 1] = string.format("crossing on the ground with %s %s at %.1f (ground %.1f)", tostring(c.what), tostring(c.edge), c.z, terrainZ(c.x, c.y))
+					parts[#parts + 1] = string.format("crossing on the ground with %s %s at %.1f (ground %.1f), %.0f deg, %s",
+						tostring(c.what), tostring(c.edge), c.z, terrainZ(c.x, c.y), math.deg(math.asin(math.min(1, c.sin or 1))),
+						c.node ~= nil and ("at its node " .. tostring(c.node)) or string.format("new node %.1f m and %.1f m from its ends", c.d0 or 0, c.d1 or 0))
+				end
+				-- The edges of the path that end at a crossing: their lengths and how they rise.
+				for k, e in ipairs(plan.edges or {}) do
+					local a, b = plan.nodes[e.n0], plan.nodes[e.n1]
+					if a.crossing ~= nil or b.crossing ~= nil then
+						local length = geo.edgeLength(a, e.t0, b, e.t1)
+						parts[#parts + 1] = string.format("path edge %d at a crossing: %.1f m, %+.2f m, turns %.1f deg", k, length, b.z - a.z,
+							math.deg(math.abs((math.atan2 or math.atan)(e.t0.x * e.t1.y - e.t0.y * e.t1.x, e.t0.x * e.t1.x + e.t0.y * e.t1.y))))
+					end
+				end
+				for _, c in ipairs(plan.refusedCrossings or {}) do
+					parts[#parts + 1] = string.format("NO crossing with %s %s (%s), %.0f deg, %.1f m and %.1f m from its ends",
+						tostring(c.what), tostring(c.edge), tostring(c.why), math.deg(math.asin(math.min(1, c.sin or 1))), c.d0 or 0, c.d1 or 0)
 				end
 				local text = table.concat(parts, " | ")
 				if text ~= S.crossingLog then
