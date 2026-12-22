@@ -315,6 +315,12 @@ return function(B)
 					end
 				end
 			end
+			-- A waypoint at a locked section stays as it was when the section was locked: its height, the
+			-- way the path runs through it and how steep it is there. So the section between two such
+			-- waypoints is the same whatever happens to the rest of the path.
+			if p.hold ~= nil then
+				g.z, g.dir, g.slope, g.auto = p.hold.z, { x = p.hold.dx, y = p.hold.dy }, p.hold.slope, false
+			end
 			out[#out + 1] = g
 			for _, via in ipairs(following[i] ~= nil and following[i].vias or {}) do out[#out + 1] = via end
 		end

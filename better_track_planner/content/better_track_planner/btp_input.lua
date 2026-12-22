@@ -23,7 +23,8 @@ return function(B)
 	local refreshPreview, takeProposalData, refreshHints, faults = B.refreshPreview, B.takeProposalData, B.refreshHints, B.faults
 	local cameraBasis, board, shownSpeed, heightText = B.cameraBasis, B.board, B.shownSpeed, B.heightText
 	local overlay = B.overlay
-	local hasSection = B.hasSection
+	local hasSection, lockOf, setLock = B.hasSection, B.lockOf, B.setLock
+	local function lockedNote() return tr("Locked: take the lock off the section to change this.") end
 
 	-- The control the cursor is on, and the waypoint it is on. A waypoint nearer to the cursor than the
 	-- control goes first: seen from far away they lie close together.
@@ -69,6 +70,9 @@ return function(B)
 		elseif shapeOf(control) ~= nil then
 			if S.leading and shapeOf(control) == realCount() then return tr("Click: choose the shape of the section you draw next.") end
 			return tr("Click: choose the shape of this section.")
+		elseif lockOf(control) ~= nil then
+			if S.points[lockOf(control)].lock then return tr("Click: take the lock off this section.") end
+			return tr("Click: lock this section. It stays as it is, whatever else you change.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -253,6 +257,12 @@ return function(B)
 			redraw()
 			return
 		end
+		if lockOf(control) ~= nil then
+			S.menu = nil
+			setLock(lockOf(control))
+			redraw()
+			return
+		end
 		local section = spanOf(control) or shapeOf(control)
 		if section ~= nil then
 			S.menu = { name = control, index = section, what = spanOf(control) ~= nil and "kind" or "shape" }
@@ -285,12 +295,23 @@ return function(B)
 			redraw()
 			return
 		end
+		if index ~= nil and F.held(index) then
+			-- A waypoint at a locked section is only chosen: it does not move.
+			S.selected, S.status = index, lockedNote()
+			redraw()
+			return
+		end
 		if index ~= nil then
 			local p = S.points[index]
 			S.drag = { mode = "move", ox = (p.ex or p.x) - pos.x, oy = (p.ey or p.y) - pos.y }
 		else
 			local on = pickCurve(pos)
 			local point
+			if on ~= nil and on.after < #S.points and S.points[on.after].lock then
+				S.status = lockedNote()
+				redraw()
+				return
+			end
 			if on ~= nil and on.after < #S.points then
 				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
 				local a, b = S.points[on.after], S.points[on.after + 1]
@@ -359,7 +380,12 @@ return function(B)
 					-- On a waypoint: it is taken out. In the open: drawing stops, the path stays as it is set.
 					local pos = cursor()
 					local index = pos ~= nil and pickPoint(pos) or nil
-					if index ~= nil then
+					if index ~= nil and F.held(index) then
+						S.status = lockedNote()
+						S.lastRemove = os.clock()
+						redraw()
+						return true
+					elseif index ~= nil then
 						if removePoint(index) then
 							S.lastRemove = os.clock()
 							return true

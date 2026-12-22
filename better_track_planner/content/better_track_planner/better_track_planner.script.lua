@@ -231,6 +231,13 @@ local function make()
 			if p == nil then return nil end
 			return p.seg or "ground", p.follow and "parallel" or (p.straight and "straight" or "curve")
 		end,
+		-- Not for the game: locks the section after a waypoint (or takes the lock off), and whether it is locked.
+		lock = function(index, on)
+			if on ~= nil then B.setLock(index, on) end
+			return S.points[index] ~= nil and S.points[index].lock == true
+		end,
+		-- Not for the game: the path as it is planned.
+		plan = function() return B.currentPlan() end,
 		-- Not for the game: where the choices of the open menu are, for the tests.
 		menuControls = function()
 			local ok, controls = pcall(menuControlsAt)

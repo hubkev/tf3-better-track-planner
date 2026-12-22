@@ -34,6 +34,7 @@ return function(B)
 		build = { 0.25, 0.90, 0.40, 1.00 },
 		cancel = { 1.00, 0.30, 0.25, 1.00 },
 		remove = { 1.00, 0.30, 0.25, 1.00 },
+		lock = { 1.00, 0.85, 0.30, 1.00 },
 		speed = { 0.55, 0.85, 1.00, 1.00 },
 	}
 
@@ -223,6 +224,7 @@ return function(B)
 		tunnel = { 0.48, 0.28, 0.80, BUTTON_ALPHA },
 		shape = { 0.14, 0.36, 0.62, BUTTON_ALPHA },
 		build = { 0.10, 0.55, 0.22, BUTTON_ALPHA },
+		lock = { 0.62, 0.46, 0.05, BUTTON_ALPHA },
 		white = { 1.00, 1.00, 1.00, BUTTON_ALPHA },
 	}
 	local function plateColor(name)
@@ -494,6 +496,11 @@ return function(B)
 		for name, place in pairs(spanControlsAt() or {}) do
 			if menu ~= nil and (spanOf(name) or shapeOf(name)) == menu.index and (name == menu.name or menu.what == "kind") then
 				-- Under the open menu.
+			elseif menu ~= nil and B.lockOf(name) == menu.index then
+				-- Beside the open menu, which is wider than its button.
+			elseif B.lockOf(name) ~= nil then
+				local locked = S.points[B.lockOf(name)].lock == true
+				buttonEdges(buttons, locked and "lock" or "unlock", place, locked, radius * SPAN_BUTTON, "lock", taken, name)
 			elseif spanOf(name) ~= nil then
 				local kind = S.points[spanOf(name)].seg or "ground"
 				buttonEdges(buttons, kind, place, kind ~= "ground", radius * SPAN_BUTTON, nil, taken, name)

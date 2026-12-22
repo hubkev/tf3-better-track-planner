@@ -64,6 +64,8 @@ return function(B)
 		if p == nil or p.ex == nil then return nil end
 		local r = markerRadius()
 		local up, step = r * HANDLE_LIFT, r * 2.3
+		-- A waypoint at a locked section has no buttons: the lock is taken off at the section.
+		if F.held(S.selected) then return nil end
 		local held = p.side ~= nil or (isEnd(S.selected) and p.snap ~= nil)
 		if held then return { remove = F.onBoard(p.ex, p.ey, p.ez, 0, up) } end
 		return {
@@ -85,7 +87,8 @@ return function(B)
 	-- for the section after the first waypoint, and so on: it shows and changes what the section is.
 	-- "shape1" right of it: whether the section is a curve or straight. They stand off the line, so a
 	-- click on the line there still puts a waypoint in.
-	local SPAN, SHAPE = "span", "shape"
+	-- "lock1" right of them: whether the section is locked. A locked section shows only that one.
+	local SPAN, SHAPE, LOCK = "span", "shape", "lock"
 	local SPAN_BUTTON = 0.9   -- size of the buttons of a section, in marker radii
 	local function numbered(control, prefix)
 		if type(control) ~= "string" or string.sub(control, 1, #prefix) ~= prefix then return nil end
@@ -93,6 +96,12 @@ return function(B)
 	end
 	local function spanOf(control) return numbered(control, SPAN) end
 	local function shapeOf(control) return numbered(control, SHAPE) end
+	local function lockOf(control) return numbered(control, LOCK) end
+	-- Whether waypoint `index` is an end of a locked section.
+	F.held = function(index)
+		local p, before = S.points[index], S.points[index - 1]
+		return (p ~= nil and p.lock == true) or (before ~= nil and before.lock == true)
+	end
 	-- Whether there is a section after waypoint `index`: one that is set, or, while drawing, the one
 	-- that is about to be drawn from the last waypoint. That one can be given its kind and shape
 	-- before its end is set.
@@ -122,8 +131,14 @@ return function(B)
 		for _, sl in ipairs(plan.slopes or {}) do
 			-- Not for the section that still follows the cursor.
 			if sl.span ~= nil and S.points[sl.span + 1] ~= nil and not S.points[sl.span + 1].lead then
-				out[SPAN .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, shift + half, half, r * 0.9, -shift)
-				out[SHAPE .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, shift + half, half, r * 0.9, shift)
+				if S.points[sl.span].lock then
+					out[LOCK .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, half, half, r * 0.9, 0)
+				else
+					local wide = 2 * shift + half
+					out[SPAN .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, wide, half, r * 0.9, -2 * shift)
+					out[SHAPE .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, wide, half, r * 0.9, 0)
+					out[LOCK .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, wide, half, r * 0.9, 2 * shift)
+				end
 			end
 		end
 		return out
@@ -258,6 +273,7 @@ return function(B)
 		if S.busy then return false end
 		dropLead()
 		if #S.points == 0 then return false end
+		if F.held(index or #S.points) then return false end
 		table.remove(S.points, index or #S.points)
 		if #S.points > 0 then
 			local tail = S.points[#S.points]
@@ -314,6 +330,7 @@ return function(B)
 	local function selectedFree()
 		local p = S.selected and S.points[S.selected]
 		if p == nil or S.busy or p.side ~= nil or (isEnd(S.selected) and p.snap ~= nil) then return nil end
+		if F.held(S.selected) then return nil end
 		return p
 	end
 
@@ -337,7 +354,7 @@ return function(B)
 	-- Makes the section after waypoint `index` the ground (nil), a "bridge" or a "tunnel".
 	local function setSpan(index, kind)
 		local p = S.points[index]
-		if p == nil or not hasSection(index) or S.busy then return end
+		if p == nil or not hasSection(index) or S.busy or p.lock then return end
 		if kind == "ground" then kind = nil end
 		if p.seg == kind then return end
 		p.seg = kind
@@ -364,7 +381,7 @@ return function(B)
 	-- following the track beside it, then a curve again.
 	local function toggleStraight(index)
 		local p = S.points[index]
-		if p == nil or not hasSection(index) or S.busy then return end
+		if p == nil or not hasSection(index) or S.busy or p.lock then return end
 		if p.follow then
 			p.follow = nil
 		elseif p.straight then
@@ -380,12 +397,46 @@ return function(B)
 	-- Makes the section after waypoint `index` a "curve", "straight" or "parallel" to the track beside it.
 	local function setShape(index, shape)
 		local p = S.points[index]
-		if p == nil or not hasSection(index) or S.busy then return end
+		if p == nil or not hasSection(index) or S.busy or p.lock then return end
 		if shape == "parallel" and not canFollow(index) then return end
 		p.straight = shape == "straight" or nil
 		p.follow = shape == "parallel" or nil
 		S.status = nil
 		bump()
+	end
+
+	-- Locks the section after waypoint `index`, or takes the lock off. Locked, its two waypoints keep
+	-- what the path has there now (see geoPoints), and neither they nor the section can be changed.
+	-- Without the lead: the section is locked as it is set, not as the path to the cursor bends it.
+	local function setLock(index, on)
+		local p, q = S.points[index], S.points[index + 1]
+		if p == nil or q == nil or q.lead or S.busy then return false end
+		if on == nil then on = not p.lock end
+		if on == (p.lock == true) then return false end
+		if on then
+			dropLead()
+			q = S.points[index + 1]
+			local plan = currentPlan()
+			if plan == nil or q == nil then return false end
+			local found = {}
+			for _, node in ipairs(plan.nodes) do
+				if node.waypoint == index or node.waypoint == index + 1 then found[node.waypoint] = node end
+			end
+			if found[index] == nil or found[index + 1] == nil then return false end
+			for i = index, index + 1 do
+				local node, at = found[i], S.points[i]
+				if at.hold == nil then at.hold = { z = node.z, dx = node.dx, dy = node.dy, slope = node.slope } end
+			end
+			p.lock = true
+		else
+			p.lock = nil
+			for i = index, index + 1 do
+				if not F.held(i) then S.points[i].hold = nil end
+			end
+		end
+		S.status = nil
+		bump()
+		return true
 	end
 
 	local function cycleSpan(index)
@@ -395,7 +446,7 @@ return function(B)
 
 	B.aboveGround, B.pickPoint, B.controlsAt, B.SPAN_BUTTON = aboveGround, pickPoint, controlsAt, SPAN_BUTTON
 	B.spanOf, B.shapeOf, B.spanControlsAt, B.PICK = spanOf, shapeOf, spanControlsAt, PICK
-	B.hasSection = hasSection
+	B.hasSection, B.lockOf, B.setLock = hasSection, lockOf, setLock
 	B.pickOf, B.menuChoices, B.menuControlsAt, B.menuUnder = pickOf, menuChoices, menuControlsAt, menuUnder
 	B.pathControlsAt, B.controlUnder, B.pickCurve, B.removePoint = pathControlsAt, controlUnder, pickCurve, removePoint
 	B.clearPath, B.setHeight, B.proposeFollow, B.moveLead = clearPath, setHeight, proposeFollow, moveLead
