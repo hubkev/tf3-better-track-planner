@@ -352,6 +352,8 @@ rawset(_G, "print", function(...) printed[#printed + 1] = table.concat({ ... }, 
 local chunkResult = dofile(CONTENT .. "/better_track_planner/better_track_planner.script.lua")
 check(type(data) == "function", "script: defines data()")
 local exports = data()
+-- The lead to the cursor is switched off for the checks written before it; its own are at the end.
+exports.lead(false)
 check(exports == chunkResult and type(exports.getDefinition) == "function", "script: data() and the file return the same table with getDefinition")
 check(#created == 1 and created[1] == "data", "script: the only new global is data (" .. table.concat(created, ",") .. ")")
 
@@ -1085,6 +1087,66 @@ local slow = tonumber(string.match(curveTip, "Speed (%d+) to"))
 check(slow ~= nil and slow < 90 and string.find(curveTip, "Tightest curve", 1, true) ~= nil, "speed: a curve is slower than the straight (" .. curveTip .. ")")
 world.eye = { x = 0, y = -1500, z = 1500 }
 
+-- the lead: while a path is drawn, it runs on to the cursor; a right click in the open stops that
+do
+	exports.lead(true)
+	local eye = world.eye
+	world.eye = { x = 400, y = 7600, z = 500 }
+	byKey.tpp_clear.onChangeFn(1)
+	click(0, 8000)
+	world.cursor = { x = 300, y = 8000, z = 100 }; frame()
+	local on, at = exports.leading()
+	check(on and at == 2, "lead: after the first waypoint the path runs to the cursor")
+	check(string.find(tip(), "1 waypoints", 1, true) ~= nil, "lead: it is not counted as a waypoint (" .. tip() .. ")")
+	check(string.find(hint(), "300 m", 1, true) ~= nil and string.find(hint(), "Right click: stop drawing", 1, true) ~= nil, "lead: length to the cursor, and how to stop (" .. hint() .. ")")
+	world.cursor = { x = 500, y = 8000, z = 100 }; frame()
+	check(string.find(hint(), "500 m", 1, true) ~= nil, "lead: follows the cursor (" .. hint() .. ")")
+	click(500, 8000)
+	world.cursor = { x = 800, y = 8100, z = 100 }; frame()
+	on, at = exports.leading()
+	check(on and at == 3 and string.find(tip(), "2 waypoints", 1, true) ~= nil, "lead: goes on from the waypoint just set")
+	-- only what is set is built
+	local sentBefore = #world.sent
+	byKey.tpp_build.onChangeFn(1)
+	local sp = world.sent[#world.sent].cmd.proposal.streetProposal
+	local far = 0
+	for _, e in ipairs(sp.edgesToAdd) do far = math.max(far, e.comp.position1.x, e.comp.position0.x) end
+	check(#world.sent == sentBefore + 1 and near(far, 500, 1e-6), "lead: the build ends at the last waypoint set (" .. far .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	frame()
+	on, at = exports.leading()
+	check(not on and at == nil, "lead: gone after the build")
+	-- a click in the open takes drawing up again; a right click in the open stops it and removes nothing
+	click(800, 8100)
+	world.cursor = { x = 1000, y = 8300, z = 100 }; frame()
+	on, at = exports.leading()
+	check(on and at == 4, "lead: a waypoint set at the end takes drawing up again")
+	mouse(T.PressedOutside, 2, 10, 10)
+	check(mouse(T.Clicked, 2, 10, 10) == true, "lead: the right click that stops drawing is consumed")
+	mouse(T.Released, 2, 10, 10)
+	on, at = exports.leading()
+	check(not on and at == nil and string.find(tip(), "3 waypoints", 1, true) ~= nil, "lead: a right click in the open stops drawing and keeps the waypoints (" .. tip() .. ")")
+	mouse(T.PressedOutside, 2, 10, 10)
+	check(mouse(T.Clicked, 2, 10, 10) ~= true, "right click in the open, not drawing: left to the game")
+	check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "right click in the open, not drawing: removes nothing")
+	world.cursor = { x = 1200, y = 8300, z = 100 }; frame()
+	check(string.find(hint(), "stop drawing", 1, true) == nil, "lead: stays away while the cursor moves on")
+	-- the cursor on a waypoint shows its buttons; the bin takes the waypoint out
+	world.cursor = aim(500, 8000, 100); frame()
+	local c = exports.pointControls()
+	check(c ~= nil and c.remove ~= nil and c.handle ~= nil and near(c.handle.x, 500, 8), "hover: the waypoint under the cursor shows its buttons")
+	check(near(c.remove.z, c.handle.z, 1e-6) and c.remove.x < c.handle.x, "remove: left of the handle, in one level row")
+	world.cursor = aim(c.remove.x, c.remove.y, c.remove.z); frame()
+	check(string.find(hint(), "remove this waypoint", 1, true) ~= nil, "remove: says what it does (" .. hint() .. ")")
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	check(string.find(tip(), "2 waypoints", 1, true) ~= nil, "remove: the button takes the waypoint out (" .. tip() .. ")")
+	on = exports.leading()
+	check(not on, "remove: does not take drawing up")
+	byKey.tpp_clear.onChangeFn(1)
+	world.eye = eye
+	exports.lead(false)
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
@@ -1103,7 +1165,13 @@ if rawget(_G, "SCENE") then
 	world.cursor = aim(150, 9030, 109)
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
 	-- The picture can show the menu of a section: SCENE.menu = { section, "span" or "shape" }.
-	if SCENE.menu ~= nil then
+	if SCENE.menu ~= nil and SCENE.menu[2] == "lead" then
+		-- Drawing goes on: the path runs to the cursor, which then rests on a waypoint.
+		exports.lead(true)
+		click(600, 9010)
+		world.cursor = { x = 720, y = 9060, z = 100 }; frame()
+		world.cursor = aim(600, 9010, 100); frame()
+	elseif SCENE.menu ~= nil then
 		hover(SCENE.menu[1], SCENE.menu[2])
 	else
 		world.cursor = nil
@@ -1120,6 +1188,7 @@ if rawget(_G, "SCENE") then
 		end
 	end
 	rawset(_G, "SCENE_OUT", out)
+	exports.lead(false)
 end
 -- Underground view: the toolbar switch adds the game's layer with the underground mode on.
 do

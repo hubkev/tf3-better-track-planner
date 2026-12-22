@@ -70,7 +70,9 @@
         "Waypoint %d: beside the existing track": "Waypoint %d: beside the existing track",
         "Waypoint %d: docked to the existing track": "Waypoint %d: docked to the existing track",
         "Yes": "Yes",
-        "the game gave no reason": "the game gave no reason"
+        "the game gave no reason": "the game gave no reason",
+        "Click: remove this waypoint. A right click on the waypoint does the same.": "Click: remove this waypoint. A right click on the waypoint does the same.",
+        "Click: set the next waypoint. Right click: stop drawing.": "Click: set the next waypoint. Right click: stop drawing."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -143,6 +145,8 @@
         "Waypoint %d: beside the existing track": "Wegpunkt %d: neben dem bestehenden Gleis",
         "Waypoint %d: docked to the existing track": "Wegpunkt %d: an bestehendes Gleis angedockt",
         "Yes": "Ja",
-        "the game gave no reason": "das Spiel nannte keinen Grund"
+        "the game gave no reason": "das Spiel nannte keinen Grund",
+        "Click: remove this waypoint. A right click on the waypoint does the same.": "Klick: diesen Wegpunkt entfernen. Ein Rechtsklick auf den Wegpunkt tut dasselbe.",
+        "Click: set the next waypoint. Right click: stop drawing.": "Klick: nächsten Wegpunkt setzen. Rechtsklick: Zeichnen beenden."
     }
 }

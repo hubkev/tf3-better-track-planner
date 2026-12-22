@@ -457,6 +457,27 @@ local function make()
 		return index == 1 or index == #S.points
 	end
 
+	-- The lead: while a path is being drawn, its last waypoint is not set yet but follows the cursor,
+	-- so the path shows where the next click would take it, as the game's own track tool does. It is
+	-- the last entry of S.points, marked `lead`. S.leading says that drawing goes on: from a click in
+	-- the open that sets a waypoint at the end, until a right click in the open, a waypoint docked to
+	-- a track, or the build. The lead is never selected, picked or built.
+	local LEAD = true
+	local function leadIndex()
+		local n = #S.points
+		return n > 0 and S.points[n].lead and n or nil
+	end
+	local function realCount()
+		return #S.points - (leadIndex() ~= nil and 1 or 0)
+	end
+	local function dropLead()
+		local i = leadIndex()
+		if i == nil then return false end
+		table.remove(S.points, i)
+		bump()
+		return true
+	end
+
 	-- Where each waypoint is in effect: an end sits on its dock, every other waypoint at its fixed height or on the ground.
 	-- ---------------------------------------------------------------- beside an existing track
 
@@ -849,13 +870,15 @@ local function make()
 		if ray ~= nil then
 			local best, bestA
 			for i, p in ipairs(S.points) do
-				local angle = p.ex ~= nil and rayAngle(ray, p.ex, p.ey, p.ez) or nil
+				local angle = p.ex ~= nil and not p.lead and rayAngle(ray, p.ex, p.ey, p.ez) or nil
 				if angle ~= nil and angle <= PICK_ANGLE and (bestA == nil or angle < bestA) then best, bestA = i, angle end
 			end
 			return best, bestA
 		end
 		local flat = {}
-		for i, p in ipairs(S.points) do flat[i] = { x = p.ex or p.x, y = p.ey or p.y } end
+		for i, p in ipairs(S.points) do
+			if not p.lead then flat[i] = { x = p.ex or p.x, y = p.ey or p.y } end
+		end
 		return geo.pick(flat, pos.x, pos.y, markerRadius() * 1.5)
 	end
 
@@ -879,17 +902,19 @@ local function make()
 	-- the screen shows them. Set after the boards are defined, further down.
 	local onBoard
 
-	-- The controls that float above the selected waypoint, side by side on the screen: the height
-	-- handle straight above the waypoint (not on a docked one), and right of it the button that gives
-	-- up the waypoint's own height.
+	-- The controls that float above the selected waypoint, side by side on the screen in one level
+	-- row: the height handle straight above the waypoint, right of it the button that gives up the
+	-- waypoint's own height, left of it the button that takes the waypoint out. A docked waypoint has
+	-- no height of its own: only the button that takes it out, straight above it.
 	local function controlsAt()
 		local p = S.selected and S.points[S.selected]
 		if p == nil or p.ex == nil then return nil end
 		local r = markerRadius()
 		local up, step = r * HANDLE_LIFT, r * 2.3
 		local held = p.side ~= nil or (isEnd(S.selected) and p.snap ~= nil)
-		if held then return nil end
+		if held then return { remove = onBoard(p.ex, p.ey, p.ez, 0, up) } end
 		return {
+			remove = onBoard(p.ex, p.ey, p.ez, -step, up),
 			handle = onBoard(p.ex, p.ey, p.ez, 0, up),
 			-- Only a waypoint with a height of its own can give it up.
 			reset = p.z ~= nil and onBoard(p.ex, p.ey, p.ez, step, up) or nil,
@@ -924,7 +949,8 @@ local function make()
 		local r = markerRadius()
 		local half, shift = r * SPAN_BUTTON * 0.95, r * SPAN_BUTTON * 1.05
 		for _, sl in ipairs(plan.slopes or {}) do
-			if sl.span ~= nil and S.points[sl.span + 1] ~= nil then
+			-- Not for the section that still follows the cursor.
+			if sl.span ~= nil and S.points[sl.span + 1] ~= nil and not S.points[sl.span + 1].lead then
 				out[SPAN .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, shift + half, half, r * 0.9, -shift)
 				out[SHAPE .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, shift + half, half, r * 0.9, shift)
 			end
@@ -993,8 +1019,10 @@ local function make()
 	-- it (right). nil while there is nothing to build.
 	local function pathControlsAt()
 		local plan = currentPlan()
-		local p = S.points[#S.points]
-		if plan == nil or #plan.edges == 0 or p == nil or p.ex == nil then return nil end
+		-- At the last waypoint that is set, not at the one that follows the cursor.
+		local count = realCount()
+		local p = S.points[count]
+		if plan == nil or #plan.edges == 0 or count < 2 or p == nil or p.ex == nil then return nil end
 		local r = markerRadius()
 		return {
 			build = onBoard(p.ex, p.ey, p.ez, -r * 1.45, -r * 3.2),
@@ -1052,13 +1080,16 @@ local function make()
 	end
 
 	local function removePoint(index)
-		if S.busy or #S.points == 0 then return false end
+		if S.busy then return false end
+		dropLead()
+		if #S.points == 0 then return false end
 		table.remove(S.points, index or #S.points)
 		if #S.points > 0 then
 			local tail = S.points[#S.points]
 			tail.seg, tail.straight, tail.follow = nil, nil, nil
 		end
 		S.selected = #S.points > 0 and math.min(index or #S.points, #S.points) or nil
+		if #S.points == 0 then S.leading = false end
 		S.dragging, S.drag = false, nil
 		S.status = nil
 		bump()
@@ -1067,6 +1098,7 @@ local function make()
 
 	local function clearPath()
 		S.points, S.selected, S.dragging, S.drag = {}, nil, false, nil
+		S.leading = false
 		bump()
 	end
 
@@ -1077,6 +1109,25 @@ local function make()
 		local before = p.z
 		if z == nil or math.abs(z - rest) < catch then p.z = nil else p.z = z end
 		return p.z ~= before
+	end
+
+	-- Puts the lead under the cursor, as a waypoint set there would be: at the height of the waypoint
+	-- before it, and docked where it would dock.
+	local function moveLead(pos)
+		local i = leadIndex()
+		local p = i and S.points[i]
+		if p == nil then
+			p = { lead = true }
+			S.points[#S.points + 1] = p
+		elseif math.abs(pos.x - p.x) <= 0.2 and math.abs(pos.y - p.y) <= 0.2 then
+			return
+		end
+		p.x, p.y, p.z = pos.x, pos.y, nil
+		local last = S.points[#S.points - 1]
+		if last ~= nil and last.z ~= nil then setHeight(p, last.z, 0.25) end
+		p.snap, p.side = snapsAt(p.x, p.y)
+		if p.side ~= nil then p.z = nil end
+		bump()
 	end
 
 	local function selectedFree()
@@ -1347,6 +1398,9 @@ local function make()
 
 	local function build()
 		if S.busy then return end
+		-- Only what is set is built.
+		S.leading = false
+		dropLead()
 		local plan = currentPlan()
 		if plan == nil or #plan.edges == 0 then
 			setStatus(tr("Set at least two waypoints first."))
@@ -1394,7 +1448,7 @@ local function make()
 	local function refreshPreview()
 		if S.previewVersion == S.version or S.busy then return end
 		local now = os.clock()
-		if S.dragging and now - S.previewAt < PREVIEW_PACE then return end
+		if (S.dragging or leadIndex() ~= nil) and now - S.previewAt < PREVIEW_PACE then return end
 		S.previewVersion, S.previewAt = S.version, now
 		S.preview, S.info, S.infoKey = nil, nil, nil
 		local plan = currentPlan()
@@ -1504,6 +1558,7 @@ local function make()
 		reset = { 1.00, 1.00, 1.00, 1.00 },
 		build = { 0.25, 0.90, 0.40, 1.00 },
 		cancel = { 1.00, 0.30, 0.25, 1.00 },
+		remove = { 1.00, 0.30, 0.25, 1.00 },
 		speed = { 0.55, 0.85, 1.00, 1.00 },
 	}
 
@@ -1961,7 +2016,8 @@ local function make()
 		end
 		local controls = controlsAt()
 		if controls ~= nil then
-			buttonEdges(buttons, "handle", controls.handle, true, radius, "white", taken)
+			if controls.handle ~= nil then buttonEdges(buttons, "handle", controls.handle, true, radius, "white", taken) end
+			if controls.remove ~= nil then buttonEdges(buttons, "remove", controls.remove, false, radius, "remove", taken) end
 			if controls.reset ~= nil then buttonEdges(buttons, "reset", controls.reset, false, radius, nil, taken) end
 		end
 		local pathControls = pathControlsAt()
@@ -2036,6 +2092,8 @@ local function make()
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
 			return tr("Click: put this waypoint back on the ground.")
+		elseif control == "remove" then
+			return tr("Click: remove this waypoint. A right click on the waypoint does the same.")
 		elseif control == "build" then
 			return tr("Click: build the whole path.")
 		elseif control == "cancel" then
@@ -2081,6 +2139,9 @@ local function make()
 			bad = true
 			lines[#lines + 1] = tr("Cannot be built: ") .. table.concat(S.info.messages, "; ")
 		end
+		if leadIndex() ~= nil and not S.busy then
+			lines[#lines + 1] = tr("Click: set the next waypoint. Right click: stop drawing.")
+		end
 		if S.busy then lines[#lines + 1] = tr("Building ...") end
 		if S.status ~= nil then lines[#lines + 1] = S.status end
 		return table.concat(lines, "\n"), bad
@@ -2091,7 +2152,7 @@ local function make()
 		local lines = {}
 		local bad = false
 		local plan = currentPlan()
-		if #S.points == 0 then
+		if realCount() == 0 then
 			lines[#lines + 1] = tr("Click: set a waypoint. Drag: move it. Right click: remove it.")
 			lines[#lines + 1] = tr("Rings on the tracks: start or end there to join them.")
 			lines[#lines + 1] = tr("Above the selected waypoint: drag the arrow for the height. The button in the middle of a section makes it a bridge or a tunnel.")
@@ -2101,7 +2162,7 @@ local function make()
 		else
 			local limit = slopeLimit()
 			local line = string.format(tr("%d waypoints | %.0f m | steepest %.1f %% (limit %.1f %%)"),
-				#S.points, plan.length, plan.maxSlope * 100, limit * 100)
+				realCount(), plan.length, plan.maxSlope * 100, limit * 100)
 			if plan.maxSlope > limit + 1e-9 then line = line .. " !" end
 			lines[#lines + 1] = line
 			if plan.bridgeLength > 0 or plan.tunnelLength > 0 then
@@ -2173,6 +2234,13 @@ local function make()
 		end
 		-- The controls above the selected waypoint come first: its two buttons and its height handle.
 		local control, index = controlAt(pos, ray)
+		-- What is under the cursor was found with the lead in place, as it shows. From here on the path
+		-- is what is set.
+		dropLead()
+		if control == "remove" then
+			removePoint(S.selected)
+			return
+		end
 		if control == "build" then
 			build()
 			return
@@ -2235,6 +2303,9 @@ local function make()
 				if last ~= nil and last.z ~= nil then setHeight(point, last.z, 0.25) end
 				S.points[#S.points + 1] = point
 				index = #S.points
+				-- Drawing goes on from here, unless the path has just arrived at a track.
+				point.snap, point.side = snapsAt(point.x, point.y)
+				S.leading = LEAD and not (index >= 2 and point.snap ~= nil and point.side == nil)
 			end
 			-- Docks are found once, where the waypoint is put, so zooming does not undo them. A waypoint
 			-- put into a section that follows a track is beside that track as well.
@@ -2272,9 +2343,17 @@ local function make()
 				end
 				-- Released and Clicked may both come for one click.
 				if moved <= CLICK_MAX_PX and os.clock() - S.lastRemove > 0.05 and #S.points > 0 then
+					-- On a waypoint: it is taken out. In the open: drawing stops, the path stays as it is set.
 					local pos = cursor()
 					local index = pos ~= nil and pickPoint(pos) or nil
-					if removePoint(index) then
+					if index ~= nil then
+						if removePoint(index) then
+							S.lastRemove = os.clock()
+							return true
+						end
+					elseif S.leading then
+						S.leading = false
+						dropLead()
 						S.lastRemove = os.clock()
 						return true
 					end
@@ -2320,13 +2399,25 @@ local function make()
 			end
 		end
 		-- The button under the cursor lights up and explains itself.
-		local over
+		local over, onPoint, at
 		if not S.dragging and not S.busy then
-			local pos = cursor()
-			if pos ~= nil then
-				local ok, control = pcall(function() return (controlAt(pos, mouseRay(pos))) end)
-				if ok then over = control end
+			at = cursor()
+			if at ~= nil then
+				local ok, control, index = pcall(function() return controlAt(at, mouseRay(at)) end)
+				if ok then over, onPoint = control, index end
 			end
+		end
+		-- The waypoint under the cursor shows its buttons, as a click on it would.
+		if onPoint ~= nil and over == nil and S.menu == nil and onPoint ~= S.selected then
+			S.selected = onPoint
+			redraw()
+		end
+		-- While drawing, the path leads to the cursor. On a button or a waypoint the lead waits where
+		-- it is, so nothing moves under the cursor.
+		if S.leading and at ~= nil and realCount() > 0 then
+			if over == nil and onPoint == nil and S.menu == nil then moveLead(at) end
+		elseif leadIndex() ~= nil and (S.busy or not S.leading) then
+			dropLead()
 		end
 		-- The cursor on a button of a section opens its menu; the menu stays while the cursor is on it.
 		local menu = S.menu
@@ -2614,6 +2705,15 @@ local function make()
 		},
 		-- Not for the game: what the section after a waypoint is, for the tests: its kind and its shape.
 		levelCrossings = function(on) LEVEL_CROSSINGS = on end,
+		lead = function(on)
+			LEAD = on
+			if not on then
+				S.leading = false
+				dropLead()
+			end
+		end,
+		leading = function() return S.leading == true, leadIndex() end,
+		pointControls = function() return controlsAt() end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end

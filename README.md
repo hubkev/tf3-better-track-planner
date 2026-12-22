@@ -40,8 +40,11 @@ From the Mod Hub in the game, or by hand:
 ## Use
 
 - Click on the ground: set a waypoint. Click on the path: insert one. Drag: move it.
-- Right click on a waypoint: remove it.
-- Above the selected waypoint: height handle (drag) | back to the ground.
+- While you draw, the path runs on to the cursor and shows where the next click takes it.
+  Right click in the open: stop drawing. The path stays, and nothing follows the cursor while
+  you change it. A click in the open sets a waypoint at the end and takes drawing up again.
+- Move the cursor onto a waypoint to get its buttons above it, in one row: remove | height
+  handle (drag) | back to the ground. A right click on a waypoint removes it as well.
 - Beside the middle of each section: its two buttons. Move the cursor onto one and its choices
   open as a list, each with its name. The left one makes the section ground, bridge or tunnel; neighbouring sections
   of one kind are one bridge or tunnel. The right one makes it a curve or straight.
