@@ -59,11 +59,9 @@ return function(B)
 
 	-- The tracks near (x, y): { id, p0, t0, p1, t1 } each.
 	-- Half the width of a street: its lanes lie side by side, from left to right, so their widths
-	-- add up. (A lane's `offset` is not its place across the street: taking it so put the track on
-	-- the street's edge.) Said once for each street in the debug log.
-	local widthSaid = {}
-	local function halfWidth(edge, id)
-		local half, count = 0, 0
+	-- add up. (A lane's `offset` is not its place across the street.)
+	local function halfWidth(edge)
+		local half = 0
 		pcall(function()
 			local lanes = edge.laneConfigs
 			local sum, reach = 0, 0
@@ -72,16 +70,11 @@ return function(B)
 				local width = type(lane.width) == "number" and lane.width or 0
 				sum = sum + width
 				if type(lane.offset) == "number" then reach = math.max(reach, math.abs(lane.offset) + width / 2) end
-				count = count + 1
 			end
 			half = math.max(sum / 2, reach)
 		end)
-		local known = half > 0
-		if not known then half = 6 end
-		if id ~= nil and not widthSaid[id] and debugOn() then
-			widthSaid[id] = true
-			say(string.format("street %s: half width %.1f m %s", tostring(id), half, known and ("from " .. count .. " lanes") or "(lanes not readable, assumed)"))
-		end
+		-- lanes that cannot be read: a street of 12 m
+		if half <= 0 then half = 6 end
 		return half
 	end
 
@@ -99,7 +92,7 @@ return function(B)
 				if p0 ~= nil and (track or edge.type == api.type.enum.BaseEdgeType.NORMAL) then
 					out[#out + 1] = {
 						id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1, track = track,
-						d = track and td or halfWidth(edge, id) + td / 2 + STREET_GAP,
+						d = track and td or halfWidth(edge) + td / 2 + STREET_GAP,
 					}
 				end
 			end
