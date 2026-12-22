@@ -1599,27 +1599,40 @@ local function make()
 		return api.type.Vec4f.new(c[1], c[2], c[3], c[4])
 	end
 
-	-- A sign with a text of digits, sign, point and %: white writing on a plate. size is the height of
-	-- a character in metres. The sign stands with the left edge of its text `left` metres to the
-	-- right of the place and its foot `up` metres above it.
-	local function sign(bag, text, x, y, z, size, plate, left, up)
+	-- The unit of a sign is written smaller than its number, a little apart from it.
+	local UNIT_SIZE, UNIT_GAP = 0.62, 0.22
+
+	-- The width of a sign's writing: its number and, if it has one, its unit.
+	local function signWidth(text, unit, size)
+		local width = glyphs.width(text) * size
+		if unit ~= nil then width = width + (UNIT_GAP + glyphs.width(unit) * UNIT_SIZE) * size end
+		return width
+	end
+
+	-- A sign with a number (digits, sign, point, %) and its unit: white writing on a plate. size is the
+	-- height of a digit in metres. The sign stands with the left edge of its text `left` metres to
+	-- the right of the place and its foot `up` metres above it.
+	local function sign(bag, text, unit, x, y, z, size, plate, left, up)
 		local b = board(x, y, z)
 		local pad = size * 0.3
-		boardPlate(bag, b, left - pad, up - pad, left + glyphs.width(text) * size + pad, up + size + pad, plateColor(plate))
+		boardPlate(bag, b, left - pad, up - pad, left + signWidth(text, unit, size) + pad, up + size + pad, plateColor(plate))
 		local white = color("label")
-		-- Columns side by side overlap by a hair, so no gap shows between them.
-		local seam = size * 0.004
-		local ox = left
-		for i = 1, #text do
-			local g = glyphs.font[string.sub(text, i, i)]
-			if g ~= nil then
-				-- Each character is filled columns: see tp_glyphs.lua.
-				for _, run in ipairs(g.runs) do
-					boardPlate(bag, b, ox + run[1] * size, up + run[2] * size, ox + run[3] * size + seam, up + run[4] * size, white)
+		local function write(word, ox, height)
+			-- Columns side by side overlap by a hair, so no gap shows between them.
+			local seam = height * 0.004
+			for i = 1, #word do
+				local g = glyphs.font[string.sub(word, i, i)]
+				if g ~= nil then
+					-- Each character is filled columns: see tp_glyphs.lua.
+					for _, run in ipairs(g.runs) do
+						boardPlate(bag, b, ox + run[1] * height, up + run[2] * height, ox + run[3] * height + seam, up + run[4] * height, white)
+					end
+					ox = ox + (g.width + glyphs.GAP) * height
 				end
-				ox = ox + (g.width + glyphs.GAP) * size
 			end
 		end
+		write(text, left, size)
+		if unit ~= nil then write(unit, left + (glyphs.width(text) + UNIT_GAP) * size, size * UNIT_SIZE) end
 	end
 
 	-- Where a rectangle on the board at a place is on the screen, as angles from the middle of the
@@ -1647,7 +1660,7 @@ local function make()
 	-- is free. An optional sign that finds no room in two rows is left out.
 	local function placeSigns(bag, signs, taken)
 		for _, sg in ipairs(signs) do
-			local width = glyphs.width(sg.text) * sg.size
+			local width = signWidth(sg.text, sg.unit, sg.size)
 			local pad = sg.size * 0.3
 			local left = sg.left or -width / 2
 			local row = sg.size + 2 * pad + sg.size * 0.2
@@ -1667,7 +1680,7 @@ local function make()
 					taken[#taken + 1] = screenBox(sg.x, sg.y, sg.z, left - pad, up - pad, left + width + pad, up + sg.size + pad)
 				end
 			end
-			if show then sign(bag, sg.text, sg.x, sg.y, sg.z, sg.size, sg.plate, left, up) end
+			if show then sign(bag, sg.text, sg.unit, sg.x, sg.y, sg.z, sg.size, sg.plate, left, up) end
 		end
 	end
 
@@ -1706,6 +1719,26 @@ local function make()
 		if taken ~= nil and box ~= nil then taken[#taken + 1] = box end
 	end
 
+	-- The units the game is set to. It has no question for that, but it writes speeds in them: 100 m/s
+	-- is 360 km/h or 224 mph.
+	local function imperial()
+		local ok, yes = pcall(function()
+			local number = tonumber(string.match(tostring(api.util.formatSpeed(100)), "%d+"))
+			return number ~= nil and number < 300
+		end)
+		return ok and yes == true
+	end
+	local MILE, FOOT = 1.609344, 0.3048
+	-- A speed in km/h and a length in metres, as numbers in the game's units, and the names of those units.
+	local function shownSpeed(kmh)
+		if imperial() then return math.floor(kmh / MILE + 0.5), "mph" end
+		return kmh, "km/h"
+	end
+	local function shownLength(metres)
+		if imperial() then return metres / FOOT, "ft" end
+		return metres, "m"
+	end
+
 	-- A height as the label shows it: "+8", "-2.5", "0".
 	local function heightText(h)
 		local r = math.floor(h * 2 + 0.5) / 2
@@ -1723,6 +1756,14 @@ local function make()
 	-- waypoint to build or drop the path, small rings on the track nodes near the cursor, and a ring
 	-- where the cursor would dock.
 	local function overlay()
+		-- Heights on the signs: metres in steps of a half, or whole feet.
+		local feet = imperial()
+		local heightUnit = feet and "ft" or "m"
+		local function heightLabel(h)
+			if not feet then return heightText(h) end
+			local r = math.floor(h / FOOT + 0.5)
+			return r == 0 and "0" or string.format("%+d", r)
+		end
 		local bag = {}
 		local plan = currentPlan()
 		local limit = slopeLimit()
@@ -1758,10 +1799,11 @@ local function make()
 			-- differs from the last one shown by 2 km/h or less gets none.
 			local shown
 			for _, sp in ipairs(plan.speeds or {}) do
-				if shown == nil or math.abs(sp.kmh - shown) > 2 then
-					shown = sp.kmh
+				local value, unit = shownSpeed(sp.kmh)
+				if shown == nil or math.abs(value - shown) > 2 then
+					shown = value
 					speeds[#speeds + 1] = {
-						text = tostring(sp.kmh), x = sp.x, y = sp.y, z = sp.z, size = radius * 0.85, plate = "speed",
+						text = tostring(value), unit = unit, x = sp.x, y = sp.y, z = sp.z, size = radius * 0.85, plate = "speed",
 						up = radius * 0.8, optional = true,
 					}
 				end
@@ -1789,7 +1831,7 @@ local function make()
 				bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size, color(name), base)
 				if not docked then
 					heights[#heights + 1] = {
-						text = heightText(aboveGround(p)), x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
+						text = heightLabel(aboveGround(p)), unit = heightUnit, x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
 						left = size * 1.5, up = -radius * 0.4,
 					}
 				end
@@ -1888,10 +1930,12 @@ local function make()
 		if #S.points == 0 then
 			lines[#lines + 1] = tr("Click: set a waypoint. Rings on the tracks: start or end there to join them.")
 		elseif plan ~= nil then
-			local line = string.format(tr("%.0f m | steepest %.1f %%"), plan.length, plan.maxSlope * 100)
+			local length, lengthUnit = shownLength(plan.length)
+			local line = string.format(tr("%.0f %s | steepest %.1f %%"), length, lengthUnit, plan.maxSlope * 100)
 			if plan.minSpeed ~= nil then
-				local slow, fast = math.floor(plan.minSpeed * 3.6 + 0.5), math.floor(plan.maxSpeed * 3.6 + 0.5)
-				line = line .. " | " .. (slow == fast and string.format(tr("%d km/h"), slow) or string.format(tr("%d to %d km/h"), slow, fast))
+				local slow, speedUnit = shownSpeed(math.floor(plan.minSpeed * 3.6 + 0.5))
+				local fast = shownSpeed(math.floor(plan.maxSpeed * 3.6 + 0.5))
+				line = line .. " | " .. (slow == fast and string.format("%d %s", slow, speedUnit) or string.format(tr("%d to %d %s"), slow, fast, speedUnit))
 			end
 			lines[#lines + 1] = line
 			local least
@@ -1900,7 +1944,8 @@ local function make()
 				least = template.minCurveRadius
 			end)
 			if type(least) == "number" and plan.minRadius < least then
-				lines[#lines + 1] = string.format(tr("Curve too tight: %.0f m, this track needs %.0f m"), plan.minRadius, least)
+				local has, unit = shownLength(plan.minRadius)
+				lines[#lines + 1] = string.format(tr("Curve too tight: %.0f %s, this track needs %.0f %s"), has, unit, (shownLength(least)), unit)
 			end
 		end
 		if plan ~= nil and #(plan.kinks or {}) > 0 then

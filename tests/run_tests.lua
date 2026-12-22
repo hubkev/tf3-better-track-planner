@@ -939,6 +939,29 @@ do
 	world.eye = farEye
 end
 
+-- units: the signs and the text at the cursor are in the units the game is set to
+do
+	byKey.tpp_clear.onChangeFn(1)
+	click(0, 5500); click(600, 5500)
+	world.cursor = { x = 300, y = 5700, z = 100 }
+	local function hint4()
+		frame()
+		local tooltip = parts(frame()).ActionTooltip
+		return tooltip and tooltip.param.message.message or ""
+	end
+	local function drawn4() return #parts(frame()).EdgeRenderable.edges end
+	check(string.find(hint4(), "600 m | steepest", 1, true) ~= nil and string.find(hint4(), "100 km/h", 1, true) ~= nil, "units: metric where the game says nothing else (" .. hint4() .. ")")
+	local metric = drawn4()
+	api.util = api.util or {}
+	local before = api.util.formatSpeed
+	api.util.formatSpeed = function(v) return tostring(math.floor(v * 2.23694 + 0.5)) .. " mph" end
+	exports.actions.raise(0)
+	check(string.find(hint4(), "1969 ft | steepest", 1, true) ~= nil and string.find(hint4(), "62 mph", 1, true) ~= nil, "units: feet and miles per hour when the game is set to them (" .. hint4() .. ")")
+	check(drawn4() ~= metric, "units: the signs are written anew (" .. metric .. " / " .. drawn4() .. ")")
+	api.util.formatSpeed = before
+	byKey.tpp_clear.onChangeFn(1)
+end
+
 -- a level crossing: a section on the ground that crosses a street gets a node on the street, at the
 -- street's height, and the street is laid again in two parts that meet there
 do

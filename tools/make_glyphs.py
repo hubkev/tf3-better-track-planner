@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "better_track_planner", "content", "better_track_planner", "tp_glyphs.lua")
-CHARS = "0123456789+-.%"
+CHARS = "0123456789+-.%kmhpft/"
 FONT_COLUMN = 0.04   # width of a column of a character, in heights of a digit
 ICON_COLUMNS = 30    # columns across a picture
 GAP = 0.10           # room between two characters, in heights of a digit
@@ -112,7 +112,7 @@ def main():
         "--",
         "-- A shape is a list of filled rectangles { u0, v0, u1, v1 }, u to the right and v up: columns side by",
         "-- side, each cut into the runs that are filled.",
-        "-- M.font[ch] = { width, runs }: a character in a box `width` wide and 1 high, its foot at v = 0.",
+        "-- M.font[ch] = { width, runs }: a character in a box `width` wide, a digit being 1 high, its foot at v = 0.",
         "-- M.icons[name] = { runs }: a picture in a box from -1 to 1.",
         "",
         "local M = { font = {}, icons = {} }",

@@ -1,8 +1,7 @@
 {
     "en": {
-        "%.0f m | steepest %.1f %%": "%.0f m | steepest %.1f %%",
-        "%d km/h": "%d km/h",
-        "%d to %d km/h": "%d to %d km/h",
+        "%.0f %s | steepest %.1f %%": "%.0f %s | steepest %.1f %%",
+        "%d to %d %s": "%d to %d %s",
         "%d waypoints | %.0f m | steepest %.1f %% (limit %.1f %%)": "%d waypoints | %.0f m | steepest %.1f %% (limit %.1f %%)",
         "Above the selected waypoint: drag the arrow for the height. The button in the middle of a section makes it a bridge or a tunnel.": "Above the selected waypoint: drag the arrow for the height. The button in the middle of a section makes it a bridge or a tunnel.",
         "At the last waypoint: the tick builds the path, the cross drops it.": "At the last waypoint: the tick builds the path, the cross drops it.",
@@ -22,7 +21,7 @@
         "Click: set a waypoint. Rings on the tracks: start or end there to join them.": "Click: set a waypoint. Rings on the tracks: start or end there to join them.",
         "Crossings: %d, each cleared by %d m": "Crossings: %d, each cleared by %d m",
         "Crossings: %d. Too close to one of them: %.1f m are missing (red ring) !": "Crossings: %d. Too close to one of them: %.1f m are missing (red ring) !",
-        "Curve too tight: %.0f m, this track needs %.0f m": "Curve too tight: %.0f m, this track needs %.0f m",
+        "Curve too tight: %.0f %s, this track needs %.0f %s": "Curve too tight: %.0f %s, this track needs %.0f %s",
         "Debug log": "Debug log",
         "Drag up or down: height of this waypoint.": "Drag up or down: height of this waypoint.",
         "High-speed track": "High-speed track",
@@ -69,9 +68,8 @@
         "the game gave no reason": "the game gave no reason"
     },
     "de": {
-        "%.0f m | steepest %.1f %%": "%.0f m | steilste Stelle %.1f %%",
-        "%d km/h": "%d km/h",
-        "%d to %d km/h": "%d bis %d km/h",
+        "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
+        "%d to %d %s": "%d bis %d %s",
         "%d waypoints | %.0f m | steepest %.1f %% (limit %.1f %%)": "%d Wegpunkte | %.0f m | steilste Stelle %.1f %% (Grenze %.1f %%)",
         "Above the selected waypoint: drag the arrow for the height. The button in the middle of a section makes it a bridge or a tunnel.": "Über dem gewählten Wegpunkt: den Pfeil ziehen für die Höhe. Der Knopf in der Mitte eines Abschnitts macht ihn zur Brücke oder zum Tunnel.",
         "At the last waypoint: the tick builds the path, the cross drops it.": "Am letzten Wegpunkt: Der Haken baut den Pfad, das Kreuz verwirft ihn.",
@@ -91,7 +89,7 @@
         "Click: set a waypoint. Rings on the tracks: start or end there to join them.": "Klick: Wegpunkt setzen. Ringe auf den Gleisen: dort starten oder enden, um anzuschließen.",
         "Crossings: %d, each cleared by %d m": "Kreuzungen: %d, jeweils %d m Abstand",
         "Crossings: %d. Too close to one of them: %.1f m are missing (red ring) !": "Kreuzungen: %d. An einer zu wenig Abstand: es fehlen %.1f m (roter Ring) !",
-        "Curve too tight: %.0f m, this track needs %.0f m": "Bogen zu eng: %.0f m, dieses Gleis braucht %.0f m",
+        "Curve too tight: %.0f %s, this track needs %.0f %s": "Bogen zu eng: %.0f %s, dieses Gleis braucht %.0f %s",
         "Debug log": "Debug-Protokoll",
         "Drag up or down: height of this waypoint.": "Nach oben oder unten ziehen: Höhe dieses Wegpunkts.",
         "High-speed track": "Hochgeschwindigkeitsgleis",
