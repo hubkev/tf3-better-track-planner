@@ -13,8 +13,6 @@ nothing is built and nothing costs money until you confirm the finished path.
   above the tracks and streets it crosses, and the ramps on both sides are worked out for you.
 - **Tunnels and underpasses.** Click again for a tunnel: it goes 12 m below what it crosses.
   Where there is less than 9 m of ground above the track, it runs in a cutting.
-- **Level crossings.** Where a section on the ground crosses a street, the track is joined to the
-  street at the street's height.
 - **Straight or curved sections.** A second button makes a section a straight line; the sections
   next to it take the bend.
 - **Parallel tracks.** A waypoint snaps one track distance beside an existing track, and a
@@ -50,8 +48,8 @@ From the Mod Hub in the game, or by hand:
 - Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from
   it, at the track's height. Where both ends of a section are beside the same run of track, on
   the same side, the right button has a third choice: the section follows that track.
-- Yellow ring on a street: a level crossing is built there. A street with a stop or a sign on
-  it, a street on a bridge and existing tracks cannot be crossed on the ground.
+- Streets and existing tracks are crossed with a bridge or a tunnel. Level crossings are switched
+  off (`LEVEL_CROSSINGS` in the script): the way the mod built them made the game close.
 - Hold the cursor on a button to read what it does.
 - Rings on existing tracks: start or end there to join them.
 - Path colour: green / yellow / red by slope.

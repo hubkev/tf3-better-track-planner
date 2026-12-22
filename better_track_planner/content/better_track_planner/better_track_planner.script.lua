@@ -35,6 +35,10 @@ local function make()
 
 	-- The log (stdout.txt of the game). A failure inside the mod is always written, each one once.
 	-- Everything else is written only while the mod setting "Debug log" is on.
+	-- Level crossings are switched off: laying the street again in two parts that meet the track at a
+	-- node made the game fail in its street shapes ("lc.segment0 not found") and close. Until it is
+	-- known how the game wants them, a street is crossed with a bridge or a tunnel only.
+	local LEVEL_CROSSINGS = false
 	local LOG_KEY, LOG_ON = "btp_log", 2   -- mod.json param; settings reach scripts as 1-based indices
 	local warned = {}
 
@@ -792,7 +796,7 @@ local function make()
 			local ok, plan = pcall(geo.plan, geoPoints(), {
 				edgeLength = EDGE_LENGTH, maxSlope = slopeLimit(),
 				sections = marked, clearBridge = CLEAR_BRIDGE, clearTunnel = CLEAR_TUNNEL,
-				curves = curvesNear, levelCrossings = true,
+				curves = curvesNear, levelCrossings = LEVEL_CROSSINGS,
 				bridgeFrom = bridgeId >= 0 and from or math.huge,
 				tunnelFrom = tunnelId >= 0 and TUNNEL_FROM or math.huge,
 				speed = speed.max ~= nil and speed or nil,
@@ -2609,6 +2613,7 @@ local function make()
 			end,
 		},
 		-- Not for the game: what the section after a waypoint is, for the tests: its kind and its shape.
+		levelCrossings = function(on) LEVEL_CROSSINGS = on end,
 		section = function(index)
 			local p = S.points[index]
 			if p == nil then return nil end

@@ -986,6 +986,13 @@ do
 	world.nodes[91] = { position = { x = 300, y = 5100, z = 102 } }
 	world.edges[70] = { roadType = 0, type = 0, town = true, node0 = 90, node1 = 91, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
 	click(0, 5000); click(600, 5000)
+	-- switched off as shipped: the game failed on such a street. The street is left alone then.
+	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: none while switched off (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	check(#(world.sent[#world.sent].cmd.proposal.streetProposal.edgesToRemove or {}) == 0, "level crossing: switched off, the street is not touched")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	exports.levelCrossings(true)
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
 	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "level crossing: found where the ground section crosses the street (" .. tip() .. ")")
 	byKey.tpp_build.onChangeFn(1)
 	local sp5 = world.sent[#world.sent].cmd.proposal.streetProposal
@@ -1020,6 +1027,7 @@ do
 	byKey.tpp_undo.onChangeFn(1); click(600, 5000)
 	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: not on a street with a stop or sign on it (" .. tip() .. ")")
 	world.edges[70], world.nodes[90], world.nodes[91] = nil, nil, nil
+	exports.levelCrossings(false)
 	byKey.tpp_clear.onChangeFn(1)
 end
 
