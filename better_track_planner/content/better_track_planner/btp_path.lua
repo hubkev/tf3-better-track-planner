@@ -267,7 +267,8 @@ return function(B)
 	-- Where the end of a straight section goes that starts at waypoint `index`, when (x, y) is asked
 	-- for. A waypoint docked to a track, beside one or at a locked section has its direction: the path
 	-- leaves it that way, so a section from it is straight only if its end lies on that line. The
-	-- place is put on the line. Any other waypoint turns as the section needs: the place stays.
+	-- place is put on the line. So has a waypoint at the end of a straight section: two straight
+	-- sections in a row are one line. Any other waypoint turns as the section needs: the place stays.
 	B.F.onLine = function(index, x, y)
 		local p = S.points[index]
 		if p == nil or p.ex == nil or not p.straight or p.follow then return x, y end
@@ -281,6 +282,10 @@ return function(B)
 		elseif index == 1 and p.snap ~= nil then
 			local e = bestExit(p.snap, toX, toY)
 			if e ~= nil then dx, dy = e.x, e.y end
+		end
+		local before = S.points[index - 1]
+		if dx == nil and before ~= nil and before.ex ~= nil and before.straight and not before.follow then
+			dx, dy = p.ex - before.ex, p.ey - before.ey
 		end
 		if dx == nil then return x, y end
 		local l = math.sqrt(dx * dx + dy * dy)

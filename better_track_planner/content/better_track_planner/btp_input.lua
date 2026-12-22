@@ -236,6 +236,9 @@ return function(B)
 		end
 		if control == "continue" then
 			S.leading = true
+			-- The section drawn next starts as the last one that is set.
+			local tail, before = S.points[#S.points], S.points[#S.points - 1]
+			if tail ~= nil and before ~= nil then tail.seg, tail.straight = before.seg, before.straight end
 			redraw()
 			return
 		end
@@ -334,6 +337,8 @@ return function(B)
 				-- Drawing goes on from here, unless the path has just arrived at a track.
 				point.snap, point.side = snapsAt(point.x, point.y)
 				S.leading = S.lead and not (index >= 2 and point.snap ~= nil and point.side == nil)
+				-- The section drawn next starts as the one just set: what was chosen last stays chosen.
+				if S.leading and last ~= nil then point.seg, point.straight = last.seg, last.straight end
 				proposeFollow(index - 1)
 			end
 			-- Docks are found once, where the waypoint is put, so zooming does not undo them. A waypoint

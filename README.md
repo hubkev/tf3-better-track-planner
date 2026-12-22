@@ -51,6 +51,9 @@ From the Mod Hub in the game, or by hand:
   choose bridge or tunnel, straight or curve, before you set its end.
   From a track the path leaves the way the track runs: chosen straight, the section runs on in
   the track's line, and its end is put on that line.
+  What you chose last stays chosen for the section after it. A straight section after a straight
+  one runs on in its line: several of them are one long straight, whatever their heights and
+  whether they are ground, bridge or tunnel.
   A right click in the open does nothing else; Esc closes the tool.
 - **Lock a section**: the padlock beside a section keeps it exactly as it is. Its two waypoints stay
   where they are and the path runs through them as before, whatever you change elsewhere. A click

@@ -1466,7 +1466,21 @@ do
 		check(exports.leading() == true and select(2, exports.leading()) == 3 and string.find(tip(), "Bridge 400 m", 1, true) ~= nil, "next section: the path to the cursor is a bridge (" .. tip() .. ")")
 		click(900, 8000)
 		check(string.find(tip(), "3 waypoints", 1, true) ~= nil and exports.section(2) == "bridge" and select(2, exports.section(2)) == "straight", "next section: set, it is the bridge that was chosen")
-		check(exports.section(3) == "ground" and select(2, exports.section(3)) == "curve", "next section: the one after it starts as ground and curve again")
+		check(exports.section(3) == "bridge" and select(2, exports.section(3)) == "straight", "next section: the one after it starts as what was chosen last")
+		-- straight after straight is one line: the path to the cursor stays on the line of the section before
+		world.cursor = { x = 1300, y = 8300, z = 100 }; frame()
+		do
+			local nodes = exports.plan().nodes
+			local a, b, e
+			for _, node in ipairs(nodes) do
+				if node.waypoint == 2 then a = node elseif node.waypoint == 3 then b = node end
+			end
+			e = nodes[#nodes]
+			local cross = (b.x - a.x) * (e.y - a.y) - (b.y - a.y) * (e.x - a.x)
+			local along = (b.x - a.x) * (e.x - b.x) + (b.y - a.y) * (e.y - b.y)
+			check(select(2, exports.leading()) == 4 and math.abs(cross) < 0.5 and along > 0, "next section: a straight after a straight runs on in its line (" .. cross .. ")")
+			check(string.find(tip(), "Two straight", 1, true) == nil, "next section: no kink between them")
+		end
 		-- chosen and then not drawn: a right click in the open stops drawing, and the choice goes with it
 		c = exports.spanControls()
 		world.cursor = aim(c.span3.x, c.span3.y, c.span3.z); frame()
