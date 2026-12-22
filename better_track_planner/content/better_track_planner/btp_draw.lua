@@ -469,6 +469,7 @@ return function(B)
 		end
 		-- The guides, while the path leads to the cursor: dashed lines and arcs from the last waypoint.
 		-- The one the cursor is on is strong, the others fade the farther they are from the cursor.
+		local guideLabels = {}
 		local guides = B.leadIndex() ~= nil and S.guideAt ~= nil and S.menu == nil and F.guides(S.guideAt.x, S.guideAt.y) or nil
 		if guides ~= nil then
 			local dash = radius * 1.6
@@ -495,13 +496,14 @@ return function(B)
 					if viz ~= nil then bag[#bag + 1] = viz end
 					s = e + dash * 0.8
 				end
-				-- An arc carries the speed its curve allows, near the cursor or at its far end: larger the nearer it is.
+				-- An arc carries the speed its curve allows, near the cursor or at its far end: plain writing
+				-- in the colour of the arc, without a plate, so it is not taken for a speed of the path.
 				if g.kind == "arc" then
 					local x, y = at(g.turn ~= nil and math.min(g.turn * g.radius + radius * 4, length) or length)
 					local value, unit = shownSpeed(g.kmh)
-					speeds[#speeds + 1] = {
-						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = radius * (hit and 0.85 or (alpha > 0.2 and 0.7 or 0.55)), plate = "speed",
-						up = radius * 0.8, optional = not hit,
+					guideLabels[#guideLabels + 1] = {
+						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = radius * (hit and 0.75 or 0.6),
+						col = api.type.Vec4f.new(1, 1, 1, hit and 0.95 or math.max(0.35, alpha)),
 					}
 				end
 			end
@@ -568,6 +570,18 @@ return function(B)
 		placeSigns(bag, heights, taken)
 		placeSigns(bag, slopes, taken)
 		placeSigns(bag, speeds, taken)
+		-- The speeds of the guides last, and only where nothing else is.
+		for _, sg in ipairs(guideLabels) do
+			local width = signWidth(sg.text, sg.unit, sg.size)
+			local left, up = -width / 2, radius * 0.5
+			local box = screenBox(sg.x, sg.y, sg.z, left, up, left + width, up + sg.size)
+			if box ~= nil and not overlaps(box, taken) then
+				taken[#taken + 1] = box
+				local b = board(sg.x, sg.y, sg.z)
+				writeText(bag, b, sg.text, left, up, sg.size, sg.col)
+				writeText(bag, b, sg.unit, left + (glyphs.width(sg.text) + UNIT_GAP) * sg.size, up, sg.size * UNIT_SIZE, sg.col)
+			end
+		end
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
 		-- The open menu over everything: a list of its choices, each with its picture and its name. The
 		-- one in force has its colour, the one under the cursor is lit.
