@@ -146,6 +146,42 @@ local function ctor(fields)
 	end }
 end
 
+-- straight sections: the span after a waypoint with `straight` is a straight line, its neighbours bend
+do
+	local function pts3(s1, s2, x3, y3)
+		return { { x = 0, y = 0, z = 0, straight = s1 }, { x = 400, y = 0, z = 0, straight = s2 }, { x = x3 or 800, y = y3 or 300, z = 0 } }
+	end
+	local curved = geo.plan(pts3(), { edgeLength = 40 })
+	local off = 0
+	for _, e in ipairs(curved.edges) do
+		if e.span == 1 then off = math.max(off, math.abs(curved.nodes[e.n1].y)) end
+	end
+	check(off > 1, "straight: without it the first span bends (" .. off .. ")")
+	local plan = geo.plan(pts3(true), { edgeLength = 40 })
+	off = 0
+	local bend = math.huge
+	for _, e in ipairs(plan.edges) do
+		if e.span == 1 then
+			off = math.max(off, math.abs(plan.nodes[e.n0].y), math.abs(plan.nodes[e.n1].y), math.abs(e.t0.y), math.abs(e.t1.y))
+			check(e.radius > 1e5, "straight: an edge of the straight span has no curve")
+		else
+			bend = math.min(bend, e.radius)
+		end
+	end
+	check(off < 1e-6 and #plan.kinks == 0, "straight: every node and tangent of the span is on the line (" .. off .. ")")
+	check(bend < curved.minRadius, "straight: the next span takes the whole bend and is tighter (" .. bend .. " < " .. curved.minRadius .. ")")
+	check(plan.length > 400 + 500 and plan.length < 400 + 560, "straight: 400 m straight and an arc of a little over 500 m (" .. plan.length .. ")")
+	local both = geo.plan(pts3(true, true), { edgeLength = 40 })
+	check(#both.kinks == 1 and both.kinks[1] == 2, "straight: two straight spans at an angle are reported at their waypoint")
+	local line = geo.plan(pts3(true, true, 800, 0), { edgeLength = 40 })
+	check(#line.kinks == 0 and line.minRadius > 1e5, "straight: two straight spans in one line are fine")
+	-- a direction given at the first waypoint (a dock) goes before the straight line
+	local docked = pts3(true)
+	docked[1].dir = { x = 0, y = 1 }
+	local fromDock = geo.plan(docked, { edgeLength = 40 })
+	check(math.abs(fromDock.edges[1].t0.x) < 1e-6 and fromDock.edges[1].t0.y > 0, "straight: a docked end keeps the direction of its track")
+end
+
 local world = { eye = { x = 0, y = -1500, z = 1500 }, cursor = nil, nodes = {}, edges = {}, sent = {}, events = {}, steps = {}, year = 1950 }
 local T = { Pressed = 1, Released = 2, Clicked = 3, Moved = 4, PressedOutside = 5 }
 local function terrain(v) if v.x > 380 and v.x < 520 then return 100 end return 100 end
@@ -159,7 +195,7 @@ rawset(_G, "api", {
 		SimpleProposal = { new = function() return { streetProposal = {} } end },
 		LayerConfig = { new = function() return {} end },
 		Context = ctor(), PlayerOwned = ctor(),
-		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", PLAYER_OWNED = "PLAYER_OWNED" },
+		ComponentType = { BASE_NODE = "BASE_NODE", BASE_EDGE = "BASE_EDGE", BASE_EDGE_STREET = "BASE_EDGE_STREET", PLAYER_OWNED = "PLAYER_OWNED" },
 		enum = {
 			Carrier = { ROAD = 0, RAIL = 1 },
 			RoadType = { STREET = 0, TRACK = 1 }, BaseEdgeType = { NORMAL = 0, BRIDGE = 1, TUNNEL = 2 },
@@ -172,7 +208,8 @@ rawset(_G, "api", {
 		terrain = { getHeightAt = terrain },
 		getComponent = function(id, kind)
 			if kind == "BASE_NODE" then return world.nodes[id] end
-			if kind == "PLAYER_OWNED" then return world.edges[id] and { player = 9 } or nil end
+			if kind == "PLAYER_OWNED" then return world.edges[id] and not world.edges[id].town and { player = 9 } or nil end
+			if kind == "BASE_EDGE_STREET" then return world.edges[id] and world.edges[id].roadType == 0 and { tramTrackType = 3 } or nil end
 			local e = world.edges[id]
 			if e == nil then return nil end
 			local copy = {}
@@ -728,6 +765,116 @@ byKey.tpp_undo.onChangeFn(1); byKey.tpp_undo.onChangeFn(1)
 click(900, 2000)
 check(string.find(tip(), "3 waypoints", 1, true) ~= nil and exports.spanControls().span3 == nil, "section: no button after the last waypoint")
 
+-- straight or curve: the second button of a section
+do
+	world.sent[#world.sent].callback({}, true)
+	byKey.tpp_clear.onChangeFn(1)
+	local farEye = world.eye
+	world.eye = { x = 400, y = 5000, z = 1300 }
+	click(0, 6000); click(400, 6000); click(800, 6300)
+	frame()
+	local function shapeAt(i)
+		local c = exports.spanControls()["shape" .. i]
+		return aim(c.x, c.y, c.z)
+	end
+	local function hint2()
+		frame()
+		local tooltip = parts(frame()).ActionTooltip
+		return tooltip and tooltip.param.message.message or ""
+	end
+	local kindPlace, shapePlace = exports.spanControls().span1, exports.spanControls().shape1
+	check(kindPlace ~= nil and shapePlace ~= nil and math.abs(kindPlace.x - shapePlace.x) + math.abs(kindPlace.y - shapePlace.y) > 8,
+		"shape: each section has its two buttons side by side")
+	world.cursor = shapeAt(1)
+	check(hint2() == "This section is a curve. Click: make it straight.", "shape: the button says what the section is (" .. hint2() .. ")")
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	frame()
+	world.cursor = shapeAt(1)
+	check(hint2() == "This section is straight. Click: make it a curve.", "shape: one click makes it straight (" .. hint2() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp6 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local offLine, onSpan = 0, 0
+	for _, nd in ipairs(sp6.nodesToAdd) do
+		local q = nd.comp.position
+		if q.x <= 400 + 1e-6 then
+			onSpan = onSpan + 1
+			offLine = math.max(offLine, math.abs(q.y - 6000))
+		end
+	end
+	check(onSpan == 11 and offLine < 1e-6, "shape: the built nodes of the straight section are on one line (" .. onSpan .. ", " .. offLine .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- the next section straight as well: they meet at an angle
+	world.cursor = shapeAt(2)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	world.cursor = { x = 400, y = 6400, z = 100 }
+	check(string.find(hint2(), "Two straight sections meet at an angle at waypoint 2", 1, true) ~= nil, "shape: two straight sections at an angle are named (" .. hint2() .. ")")
+	world.cursor = shapeAt(2)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	world.cursor = { x = 400, y = 6400, z = 100 }
+	check(string.find(hint2(), "Two straight", 1, true) == nil, "shape: a curve again, the note is gone")
+	-- a waypoint put into the straight section leaves both halves straight
+	click(200, 6000)
+	check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "shape: a waypoint goes into the straight section")
+	world.cursor = shapeAt(2)
+	check(hint2() == "This section is straight. Click: make it a curve.", "shape: both halves stay straight (" .. hint2() .. ")")
+	world.cursor = { x = 400, y = 6400, z = 100 }
+	check(string.find(hint2(), "Two straight", 1, true) == nil, "shape: two straight halves in one line are no kink")
+	byKey.tpp_clear.onChangeFn(1)
+	world.eye = farEye
+end
+
+-- a level crossing: a section on the ground that crosses a street gets a node on the street, at the
+-- street's height, and the street is laid again in two parts that meet there
+do
+	byKey.tpp_clear.onChangeFn(1)
+	world.nodes[90] = { position = { x = 300, y = 4900, z = 102 } }
+	world.nodes[91] = { position = { x = 300, y = 5100, z = 102 } }
+	world.edges[70] = { roadType = 0, type = 0, town = true, node0 = 90, node1 = 91, objects = {}, tangent0 = { x = 0, y = 200, z = 0 }, tangent1 = { x = 0, y = 200, z = 0 } }
+	click(0, 5000); click(600, 5000)
+	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "level crossing: found where the ground section crosses the street (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp5 = world.sent[#world.sent].cmd.proposal.streetProposal
+	check(#(sp5.edgesToRemove or {}) == 1 and sp5.edgesToRemove[1] == 70, "level crossing: the street is taken out")
+	local shared
+	for _, nd in ipairs(sp5.nodesToAdd) do
+		local q = nd.comp.position
+		if near(q.x, 300, 1e-6) and near(q.y, 5000, 1e-6) then shared = nd end
+	end
+	check(shared ~= nil and near(shared.comp.position.z, 102, 1e-6), "level crossing: a node on the street, at the street's height")
+	local streets, tracks, owned, lanes = 0, 0, 0, 0
+	for _, e in ipairs(sp5.edgesToAdd) do
+		local touches = shared ~= nil and (e.comp.node0 == shared.entity or e.comp.node1 == shared.entity)
+		if e.type == 0 then
+			if touches then streets = streets + 1 end
+			if e.playerOwned ~= nil and e.playerOwned.player ~= nil then owned = owned + 1 end
+			if e.streetEdge ~= nil and e.streetEdge.tramTrackType == 3 then lanes = lanes + 1 end
+		elseif touches then
+			tracks = tracks + 1
+		end
+	end
+	check(streets == 2 and tracks == 2, "level crossing: two parts of the street and two track edges meet at the node (" .. streets .. ", " .. tracks .. ")")
+	check(owned == 0 and lanes == 2, "level crossing: the street keeps its lanes and gets no owner (" .. owned .. ", " .. lanes .. ")")
+	check(#sp5.edgesToAdd == 16 + 2, "level crossing: eight track edges on each side (" .. #sp5.edgesToAdd .. ")")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- as a bridge the section goes over the street instead
+	frame()
+	local c = exports.spanControls().span1
+	world.cursor = aim(c.x, c.y, c.z)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	check(string.find(tip(), "Level crossings", 1, true) == nil and string.find(tip(), "Crossings: 1", 1, true) ~= nil, "level crossing: none under a bridge (" .. tip() .. ")")
+	frame()
+	c = exports.spanControls().span1
+	world.cursor = aim(c.x, c.y, c.z)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	-- a street with a stop on it is left alone
+	world.edges[70].objects = { 1 }
+	byKey.tpp_undo.onChangeFn(1); click(600, 5000)
+	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: not on a street with a stop or sign on it (" .. tip() .. ")")
+	world.edges[70], world.nodes[90], world.nodes[91] = nil, nil, nil
+	byKey.tpp_clear.onChangeFn(1)
+end
+
 -- a flat camera: a waypoint far along the view is still taken where it shows, and no new one is made
 byKey.tpp_clear.onChangeFn(1)
 world.eye = { x = 0, y = 2900, z = 160 }   -- 60 m above the ground, looking north
@@ -796,6 +943,11 @@ if rawget(_G, "SCENE") then
 	for _ = 1, 9 do byKey.tpp_raise.onChangeFn(1) end
 	frame()
 	local c = exports.spanControls().span2
+	world.cursor = aim(c.x, c.y, c.z)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	click(150, 9030)
+	frame()
+	c = exports.spanControls().shape3
 	world.cursor = aim(c.x, c.y, c.z)
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
 	click(150, 9030)

@@ -104,6 +104,17 @@ M.icons.ground = {
 	strokes = {},
 	thick = 0.17,
 }
+-- The shape of a section: a curve between two ends, or a straight line between them.
+M.icons.curve = {
+	plates = { { -0.86, -0.86, -0.5, -0.5 }, { 0.5, 0.5, 0.86, 0.86 } },
+	strokes = strokes(arc(0.68, -0.68, 1.36, 1.36, 180, 90, 14)),
+	thick = 0.18,
+}
+M.icons.straight = {
+	plates = { { -0.86, -0.86, -0.5, -0.5 }, { 0.5, 0.5, 0.86, 0.86 } },
+	strokes = strokes({ { -0.68, -0.68 }, { 0.68, 0.68 } }),
+	thick = 0.18,
+}
 -- Back to the ground: an arrow down onto a line.
 M.icons.reset = {
 	plates = { { -0.85, -0.85, 0.85, -0.68 }, { -0.09, -0.35, 0.09, 0.85 } },

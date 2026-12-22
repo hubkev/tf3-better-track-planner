@@ -13,10 +13,15 @@ nothing is built and nothing costs money until you confirm the finished path.
   above the tracks and streets it crosses, and the ramps on both sides are worked out for you.
 - **Tunnels and underpasses.** Click again for a tunnel: it goes 12 m below what it crosses.
   Where there is less than 9 m of ground above the track, it runs in a cutting.
+- **Level crossings.** Where a section on the ground crosses a street, the track is joined to the
+  street at the street's height.
+- **Straight or curved sections.** A second button makes a section a straight line; the sections
+  next to it take the bend.
 - **Slope and speed before you build.** The path is coloured by slope, with signs for the slope of
   each stretch and the speed its curves allow.
-- **Everything on the path.** Height handle and reset sit above the selected waypoint, the
-  ground / bridge / tunnel button beside each section, build and cancel at the end of the path.
+- **Everything on the path.** Height handle and reset sit above the selected waypoint, two
+  buttons beside each section (ground / bridge / tunnel, and curve / straight), build and cancel
+  at the end of the path.
 - **Joins existing tracks**, also in the middle of a segment.
 - **Real preview** of tracks, bridges and tunnels, with cost and what is in the way.
 - **Underground view** from the toolbar, as in the game's own track tool.
@@ -37,8 +42,11 @@ From the Mod Hub in the game, or by hand:
 - Click on the ground: set a waypoint. Click on the path: insert one. Drag: move it.
 - Right click on a waypoint: remove it.
 - Above the selected waypoint: height handle (drag) | back to the ground.
-- Beside the middle of each section: its button. Click it to switch the section between
-  ground, bridge and tunnel. Neighbouring sections of one kind are one bridge or tunnel.
+- Beside the middle of each section: its two buttons. The left one switches the section between
+  ground, bridge and tunnel; neighbouring sections of one kind are one bridge or tunnel. The
+  right one switches it between curve and straight.
+- Yellow ring on a street: a level crossing is built there. A street with a stop or a sign on
+  it, a street on a bridge and existing tracks cannot be crossed on the ground.
 - Hold the cursor on a button to read what it does.
 - Rings on existing tracks: start or end there to join them.
 - Path colour: green / yellow / red by slope.

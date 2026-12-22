@@ -109,7 +109,8 @@ local function make()
 	local BUILD_TIMEOUT = 20    -- seconds without an answer of the game
 	local PREVIEW_PACE = 0.25   -- seconds between two track previews while a waypoint is dragged
 	local HINT_PACE = 0.12      -- seconds between two looks for dock hints
-	local SEGMENT_TRACK = 1     -- SegmentAndEntity.type of a track (0 is a street)
+	local SEGMENT_TRACK = 1     -- SegmentAndEntity.type of a track
+	local SEGMENT_STREET = 0    -- and of a street
 
 	-- ---------------------------------------------------------------- shared state
 
@@ -475,7 +476,7 @@ local function make()
 		local n = #S.points
 		local out = {}
 		for i, p in ipairs(S.points) do
-			local g = { x = p.ex, y = p.ey, z = p.ez }
+			local g = { x = p.ex, y = p.ey, z = p.ez, straight = p.straight == true and i < n or nil }
 			-- A waypoint on the ground gives no height inside a marked bridge or tunnel.
 			g.auto = p.z == nil and not (isEnd(i) and p.snap ~= nil)
 			g.fixed = p.z ~= nil and not (isEnd(i) and p.snap ~= nil)
@@ -524,7 +525,8 @@ local function make()
 	end
 
 	-- The existing tracks and streets near a stretch of the path, as curves. Not the tracks the path
-	-- is docked to. For a bridge not the tunnels, for a tunnel not the bridges.
+	-- is docked to. For a bridge not the tunnels, for a tunnel not the bridges. For the "ground" only
+	-- what a level crossing can be made with: streets on the ground with no stop or sign on them.
 	local function curvesNear(polyline, kind)
 		local curves = {}
 		local ok, err = pcall(function()
@@ -549,7 +551,8 @@ local function make()
 							seen[id] = true
 							local edge = component(id, "BASE_EDGE")
 							if edge ~= nil and not (kind == "bridge" and edge.type == types.TUNNEL)
-								and not (kind == "tunnel" and edge.type == types.BRIDGE) then
+								and not (kind == "tunnel" and edge.type == types.BRIDGE)
+								and not (kind == "ground" and (isTrack(edge) or edge.type ~= types.NORMAL or #(edge.objects or {}) > 0)) then
 								local p0, t0, p1, t1 = edgeCurve(edge)
 								if p0 ~= nil then
 									curves[#curves + 1] = {
@@ -593,7 +596,7 @@ local function make()
 			local ok, plan = pcall(geo.plan, geoPoints(), {
 				edgeLength = EDGE_LENGTH, maxSlope = slopeLimit(),
 				sections = marked, clearBridge = CLEAR_BRIDGE, clearTunnel = CLEAR_TUNNEL,
-				curves = #marked > 0 and curvesNear or nil,
+				curves = curvesNear, levelCrossings = true,
 				bridgeFrom = bridgeId >= 0 and from or math.huge,
 				tunnelFrom = tunnelId >= 0 and TUNNEL_FROM or math.huge,
 				speed = speed.max ~= nil and speed or nil,
@@ -608,6 +611,9 @@ local function make()
 				for _, c in ipairs(plan.crossings or {}) do
 					parts[#parts + 1] = string.format("%s %s at %.1f (ground %.1f), path needs %.1f, has %.1f",
 						tostring(c.what), tostring(c.id), c.z, terrainZ(c.x, c.y), c.need or 0, c.have or 0)
+				end
+				for _, c in ipairs(plan.levelCrossings or {}) do
+					parts[#parts + 1] = string.format("level crossing with street %s at %.1f (ground %.1f)", tostring(c.edge), c.z, terrainZ(c.x, c.y))
 				end
 				local text = table.concat(parts, " | ")
 				if text ~= S.crossingLog then
@@ -692,25 +698,30 @@ local function make()
 
 	-- A place `off` metres beside a spot of the path as the screen shows it: across the path's direction
 	-- (dx, dy) on the screen, on the side that is lower on the screen. So it keeps its distance from
-	-- the line at every camera angle, and the signs above the line stay free.
+	-- the line at every camera angle, and the signs above the line stay free. `shift` moves it along
+	-- the path, towards the right of the screen.
 	local besidePath
 
-	-- The button of each section, beside the path at the section's middle: "span1" for the section
-	-- after the first waypoint, and so on. It shows and changes what the section is. It stands off the
-	-- line, so a click on the line there still puts a waypoint in.
-	local SPAN = "span"
-	local function spanOf(control)
-		if type(control) ~= "string" or string.sub(control, 1, #SPAN) ~= SPAN then return nil end
-		return tonumber(string.sub(control, #SPAN + 1))
+	-- The two buttons of each section, side by side beside the path at the section's middle. "span1"
+	-- for the section after the first waypoint, and so on: it shows and changes what the section is.
+	-- "shape1" right of it: whether the section is a curve or straight. They stand off the line, so a
+	-- click on the line there still puts a waypoint in.
+	local SPAN, SHAPE = "span", "shape"
+	local function numbered(control, prefix)
+		if type(control) ~= "string" or string.sub(control, 1, #prefix) ~= prefix then return nil end
+		return tonumber(string.sub(control, #prefix + 1))
 	end
+	local function spanOf(control) return numbered(control, SPAN) end
+	local function shapeOf(control) return numbered(control, SHAPE) end
 	local function spanControlsAt()
 		local plan = currentPlan()
 		if plan == nil then return nil end
 		local out = {}
-		local off = markerRadius() * 1.9
+		local off, shift = markerRadius() * 1.9, markerRadius() * 0.95
 		for _, sl in ipairs(plan.slopes or {}) do
 			if sl.span ~= nil and S.points[sl.span + 1] ~= nil then
-				out[SPAN .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, off)
+				out[SPAN .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, off, -shift)
+				out[SHAPE .. sl.span] = besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, off, shift)
 			end
 		end
 		return out
@@ -781,7 +792,7 @@ local function make()
 	local function removePoint(index)
 		if S.busy or #S.points == 0 then return false end
 		table.remove(S.points, index or #S.points)
-		if #S.points > 0 then S.points[#S.points].seg = nil end
+		if #S.points > 0 then S.points[#S.points].seg, S.points[#S.points].straight = nil, nil end
 		S.selected = #S.points > 0 and math.min(index or #S.points, #S.points) or nil
 		S.dragging, S.drag = false, nil
 		S.status = nil
@@ -833,6 +844,15 @@ local function make()
 		if kind == "ground" then kind = nil end
 		if p.seg == kind then return end
 		p.seg = kind
+		S.status = nil
+		bump()
+	end
+
+	-- Makes the section after waypoint `index` straight, or a curve again.
+	local function toggleStraight(index)
+		local p = S.points[index]
+		if p == nil or S.points[index + 1] == nil or S.busy then return end
+		p.straight = not p.straight or nil
 		S.status = nil
 		bump()
 	end
@@ -891,6 +911,19 @@ local function make()
 					pieces = pieces + 1
 				end
 			end
+			-- A level crossing: the street is laid again in two parts that meet at this node.
+			if node.crossing ~= nil then
+				local id = node.crossing.edge
+				local list = splits[id]
+				if list == nil then
+					list = {}
+					splits[id] = list
+					splitOrder[#splitOrder + 1] = id
+					pieces = pieces + 1
+				end
+				list[#list + 1] = { u = node.crossing.u, node = i }
+				pieces = pieces + 1
+			end
 		end
 
 		-- New entities get temporary ids below zero: the edges first, then the nodes.
@@ -944,7 +977,8 @@ local function make()
 			edges[#edges + 1] = entry
 		end
 
-		-- A track with a dock on it is removed and laid again in parts that meet at the dock.
+		-- A track with a dock on it, and a street with a level crossing on it, is removed and laid again
+		-- in parts that meet there.
 		local removed = {}
 		local nextEdge = -#plan.edges - 1
 		for _, id in ipairs(splitOrder) do
@@ -952,6 +986,7 @@ local function make()
 			table.sort(list, function(a, b) return a.u < b.u end)
 			local old = component(id, "BASE_EDGE")
 			if old == nil then error(tr("The track at the end of the path is gone."), 0) end
+			local street = not isTrack(old)
 			if #(old.objects or {}) > 0 then error(tr("The track at the end of the path has a signal or a stop on it."), 0) end
 			local p0, t0, p1, t1 = edgeCurve(old)
 			if p0 == nil then error(tr("The track at the end of the path is gone."), 0) end
@@ -970,11 +1005,23 @@ local function make()
 				nextEdge = nextEdge - 1
 				-- Each part is the old track's own component, read afresh.
 				entry.comp = component(id, "BASE_EDGE")
-				entry.type = SEGMENT_TRACK
+				entry.type = street and SEGMENT_STREET or SEGMENT_TRACK
 				entry.comp.node0, entry.comp.node1 = ends[k], ends[k + 1]
 				entry.comp.position0, entry.comp.position1 = vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z)
 				entry.comp.tangent0, entry.comp.tangent1 = vec3(ta.x, ta.y, ta.z), vec3(tb.x, tb.y, tb.z)
-				ownedBy(entry, player, id)
+				if street then
+					-- A street keeps what it is: its lanes for trams and buses, and its owner if it has one.
+					pcall(function()
+						local lanes = component(id, "BASE_EDGE_STREET")
+						if lanes ~= nil then entry.streetEdge = lanes end
+					end)
+					pcall(function()
+						local owner = component(id, "PLAYER_OWNED")
+						if owner ~= nil then entry.playerOwned = owner end
+					end)
+				else
+					ownedBy(entry, player, id)
+				end
 				edges[#edges + 1] = entry
 			end
 			removed[#removed + 1] = id
@@ -1151,6 +1198,8 @@ local function make()
 		bridge = { 1.00, 0.55, 0.10, 1.00 },
 		tunnel = { 0.70, 0.45, 1.00, 1.00 },
 		ground = { 0.72, 0.86, 0.66, 1.00 },
+		crossing = { 1.00, 0.92, 0.30, 1.00 },
+		shape = { 0.55, 0.85, 1.00, 1.00 },
 		label = { 1.00, 1.00, 1.00, 1.00 },
 		ink = { 0.07, 0.09, 0.13, 1.00 },
 		reset = { 1.00, 1.00, 1.00, 1.00 },
@@ -1257,17 +1306,22 @@ local function make()
 		}
 	end
 
-	besidePath = function(x, y, z, dx, dy, off)
+	besidePath = function(x, y, z, dx, dy, off, shift)
 		S.cam = cameraBasis()
 		local b = board(x, y, z)
 		local along, rise = dx * b.rx + dy * b.ry, dx * b.ux + dy * b.uy
 		local l = math.sqrt(along * along + rise * rise)
 		local right, up = 0, -1
+		-- Along the path as the screen shows it, towards the right of the screen.
+		local ar, au = 1, 0
 		if l > 1e-6 then
-			right, up = -rise / l, along / l
+			ar, au = along / l, rise / l
+			if ar < 0 then ar, au = -ar, -au end
+			right, up = -au, ar
 			if up > 0 then right, up = -right, -up end
 		end
-		return { x = x + b.rx * right * off + b.ux * up * off, y = y + b.ry * right * off + b.uy * up * off, z = z + b.uz * up * off }
+		right, up = right * off + ar * (shift or 0), up * off + au * (shift or 0)
+		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up }
 	end
 
 	onBoard = function(x, y, z, right, up)
@@ -1308,6 +1362,7 @@ local function make()
 		red = { 0.66, 0.10, 0.10, 0.94 },
 		bridge = { 0.85, 0.42, 0.04, 0.96 },
 		tunnel = { 0.48, 0.28, 0.80, 0.96 },
+		shape = { 0.14, 0.36, 0.62, 0.96 },
 		build = { 0.10, 0.55, 0.22, 0.96 },
 		white = { 1.00, 1.00, 1.00, 0.96 },
 	}
@@ -1456,6 +1511,15 @@ local function make()
 				local name = c.short > 0 and "red" or (c.kind == "tunnel" and "tunnel" or "bridge")
 				bag[#bag + 1] = ringEdge(c.x, c.y, c.need, radius * 0.4, color(name), base * 0.6)
 			end
+			-- Two straight sections that meet at an angle: a red ring around their waypoint.
+			for _, index in ipairs(plan.kinks or {}) do
+				local p = S.points[index]
+				if p ~= nil and p.ex ~= nil then bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, radius * 1.7, color("red"), base) end
+			end
+			-- A level crossing: a ring on the street where the track crosses it.
+			for _, c in ipairs(plan.levelCrossings or {}) do
+				bag[#bag + 1] = ringEdge(c.x, c.y, c.z, radius * 0.55, color("crossing"), base * 0.6)
+			end
 			-- The speed limit of each stretch, in km/h: a blue sign above its middle. A stretch that
 			-- differs from the last one shown by 2 km/h or less gets none.
 			local shown
@@ -1502,8 +1566,13 @@ local function make()
 		local buttons = {}
 		-- Each section has its button beside the path: the picture says what the section is.
 		for name, place in pairs(spanControlsAt() or {}) do
-			local kind = S.points[spanOf(name)].seg or "ground"
-			buttonEdges(buttons, kind, place, kind ~= "ground", radius * 0.9, nil, taken, name)
+			if spanOf(name) ~= nil then
+				local kind = S.points[spanOf(name)].seg or "ground"
+				buttonEdges(buttons, kind, place, kind ~= "ground", radius * 0.9, nil, taken, name)
+			else
+				local straight = S.points[shapeOf(name)].straight == true
+				buttonEdges(buttons, straight and "straight" or "curve", place, straight, radius * 0.9, "shape", taken, name)
+			end
 		end
 		local controls = controlsAt()
 		if controls ~= nil then
@@ -1551,6 +1620,10 @@ local function make()
 			if p.seg == "bridge" then return tr("This section is a bridge. Click: make it a tunnel.") end
 			if p.seg == "tunnel" then return tr("This section is a tunnel. Click: back to the ground.") end
 			return tr("This section runs on the ground. Click: make it a bridge.")
+		elseif shapeOf(control) ~= nil then
+			local p = S.points[shapeOf(control)]
+			if p == nil then return nil end
+			return tr(p.straight and "This section is straight. Click: make it a curve." or "This section is a curve. Click: make it straight.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -1589,6 +1662,9 @@ local function make()
 			if type(least) == "number" and plan.minRadius < least then
 				lines[#lines + 1] = string.format(tr("Curve too tight: %.0f m, this track needs %.0f m"), plan.minRadius, least)
 			end
+		end
+		if plan ~= nil and #(plan.kinks or {}) > 0 then
+			lines[#lines + 1] = string.format(tr("Two straight sections meet at an angle at waypoint %d (red ring): one of them has to be a curve."), plan.kinks[1])
 		end
 		if S.info ~= nil and #S.info.messages > 0 then
 			bad = true
@@ -1653,6 +1729,9 @@ local function make()
 					lines[#lines + 1] = string.format(tr("Crossings: %d, each cleared by %d m"), #plan.crossings, CLEAR_BRIDGE)
 				end
 			end
+			if #(plan.levelCrossings or {}) > 0 then
+				lines[#lines + 1] = string.format(tr("Level crossings: %d"), #plan.levelCrossings)
+			end
 			if plan.minSpeed ~= nil then
 				local slow, fast = math.floor(plan.minSpeed * 3.6 + 0.5), math.floor(plan.maxSpeed * 3.6 + 0.5)
 				lines[#lines + 1] = slow == fast and string.format(tr("Speed %d km/h"), slow)
@@ -1693,6 +1772,10 @@ local function make()
 			cycleSpan(spanOf(control))
 			return
 		end
+		if shapeOf(control) ~= nil then
+			toggleStraight(shapeOf(control))
+			return
+		end
 		if control == "reset" then
 			toGround()
 			return
@@ -1723,7 +1806,7 @@ local function make()
 			if on ~= nil and on.after < #S.points then
 				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
 				local a, b = S.points[on.after], S.points[on.after + 1]
-				point = { x = on.x, y = on.y, seg = a.seg }
+				point = { x = on.x, y = on.y, seg = a.seg, straight = a.straight }
 				if on.z ~= nil and (a.z ~= nil or b.z ~= nil) then setHeight(point, on.z, GROUND_CATCH) end
 				table.insert(S.points, on.after + 1, point)
 				index = on.after + 1

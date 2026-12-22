@@ -11,6 +11,7 @@ M.SAMPLES = 32          -- steps per span for the length table
 M.PIECES_PER_EDGE = 4   -- straight preview pieces per edge
 M.MIN_SPAN = 1.0        -- waypoints closer than this are one waypoint
 M.TRANSITION = 40       -- length over which the slope changes at the ends of a ramp, metres
+M.CROSSING_ROOM = 12    -- least length of path on both sides of a level crossing, metres
 
 local function len2(x, y)
 	return math.sqrt(x * x + y * y)
@@ -64,9 +65,13 @@ local function distinct(points)
 	for i, p in ipairs(points) do
 		local last = out[#out]
 		if last == nil or len2(p.x - last.x, p.y - last.y) >= M.MIN_SPAN then
-			out[#out + 1] = { x = p.x, y = p.y, z = p.z or 0, dir = p.dir, slope = p.slope, auto = p.auto, fixed = p.fixed, index = i }
-		elseif p.dir ~= nil and last.dir == nil then
-			last.dir, last.slope = p.dir, p.slope
+			out[#out + 1] = {
+				x = p.x, y = p.y, z = p.z or 0, dir = p.dir, slope = p.slope, auto = p.auto, fixed = p.fixed, straight = p.straight, index = i,
+			}
+		else
+			if p.dir ~= nil and last.dir == nil then last.dir, last.slope = p.dir, p.slope end
+			-- What comes after the pair is what the second of them says.
+			last.straight = p.straight
 		end
 	end
 	return out
@@ -78,15 +83,36 @@ local function reflect(dx, dy, cx, cy)
 	return 2 * dot * cx - dx, 2 * dot * cy - dy
 end
 
--- Unit direction of travel at every waypoint. A waypoint with `dir` keeps it.
+-- Unit direction of travel at every waypoint. A waypoint with `dir` keeps it. At the ends of a span
+-- that is `straight` (said by the waypoint before it) the direction is that of the span, so the span
+-- is a straight line and the bend is left to its neighbours. Where two straight spans meet at an
+-- angle neither can be straight: the waypoint gets the direction between them and `kink`.
 local function directions(pts)
 	local n = #pts
 	local dirs = {}
+	local function chord(i)
+		return norm2(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+	end
 	for i = 1, n do
 		local p = pts[i]
+		local after = i < n and p.straight == true
+		local before = i > 1 and pts[i - 1].straight == true
 		if p.dir ~= nil then
 			local x, y = norm2(p.dir.x, p.dir.y)
 			dirs[i] = { x = x, y = y, fixed = true }
+		elseif after and before then
+			local ax, ay = chord(i - 1)
+			local bx, by = chord(i)
+			local x, y, l = norm2(ax + bx, ay + by)
+			if l < 1e-6 then x, y = bx, by end
+			-- More than about half a degree between them is a kink.
+			dirs[i] = { x = x, y = y, kink = ax * bx + ay * by < 0.99996 }
+		elseif after then
+			local x, y = chord(i)
+			dirs[i] = { x = x, y = y }
+		elseif before then
+			local x, y = chord(i - 1)
+			dirs[i] = { x = x, y = y }
 		elseif i > 1 and i < n then
 			local ax, ay = norm2(p.x - pts[i - 1].x, p.y - pts[i - 1].y)
 			local bx, by = norm2(pts[i + 1].x - p.x, pts[i + 1].y - p.y)
@@ -145,8 +171,9 @@ local function profileSlopes(pts, s)
 end
 
 -- Where the polyline (points { x, y, s }) crosses the curves (existing edges, each { p0, t0, p1, t1 }):
--- a list of { x, y, s, z, sin }, with s the place along the polyline, z the height of the curve there and
--- sin the sine of the crossing angle.
+-- a list of { x, y, s, z, sin, u, curve, t }, with s the place along the polyline, z the height of the
+-- curve there, sin the sine of the crossing angle, u the place on the curve (0 to 1) and, if the points
+-- of the polyline have a `t`, the t of the crossing.
 function M.crossings(polyline, curves)
 	local out = {}
 	local STEPS = 12
@@ -168,7 +195,8 @@ function M.crossings(polyline, curves)
 							x = a.x + px * tp, y = a.y + py * tp, s = a.s + (b.s - a.s) * tp,
 							z = prev.z + (cur.z - prev.z) * tc,
 							sin = math.abs(det) / (len2(px, py) * len2(cx, cy)),
-							id = c.id, what = c.what,
+							id = c.id, what = c.what, curve = c, u = (k - 1 + tc) / STEPS,
+							t = a.t ~= nil and b.t ~= nil and a.t + (b.t - a.t) * tp or nil,
 						}
 					end
 				end
@@ -229,6 +257,11 @@ end
 -- level at its height, with two it runs from one height to the other.
 -- opts.speed = { max, coeffs = { a, b, c }, bridge, tunnel } (m/s) gives every edge its speed limit:
 -- a * (radius + b) ^ c in a curve, and no more than the limits of the track and of its bridge or tunnel.
+-- opts.levelCrossings: where the path crosses a street outside the sections (opts.curves(polyline,
+-- "ground") gives the streets), it gets a node of its own on the street, at the street's height:
+-- node.crossing = { edge (the id of the curve), u }. plan.levelCrossings lists them.
+-- A waypoint with `straight` makes the span after it a straight line (see directions); plan.kinks
+-- lists the waypoints where that cannot be done.
 -- heightAt(x, y) is the ground height; without it every edge outside a section is on the ground.
 -- Returns nil for fewer than two distinct waypoints.
 function M.plan(points, opts, heightAt)
@@ -270,6 +303,13 @@ function M.plan(points, opts, heightAt)
 		knots[i + 1] = knots[i] + total
 		spans[i] = sp
 	end
+	local function lengthAt(sp, t)
+		local f = t * M.SAMPLES
+		local k = math.floor(f)
+		if k >= M.SAMPLES then return sp.length end
+		return sp.table[k + 1] + (sp.table[k + 2] - sp.table[k + 1]) * (f - k)
+	end
+
 	-- Sections, by distinct waypoint.
 	local function toDistinct(index)
 		local found = 1
@@ -342,7 +382,53 @@ function M.plan(points, opts, heightAt)
 		for _, p in ipairs(sec.plateaus) do p.z = sec.level end
 	end
 
-	-- The knots of the height profile: the waypoints, and the level stretches of the sections.
+	-- Level crossings: the streets that the path crosses on the ground, outside the sections. Each is
+	-- { t, s, x, y, z (on the street), edge, u, sin }, by span. One too close to a waypoint, to another
+	-- crossing or to an end of its street gets no node: there is no room for the pieces.
+	local onStreet, levelAll = {}, {}
+	if opts.levelCrossings and opts.curves ~= nil then
+		local lines, whole = {}, {}
+		for i = 1, n - 1 do
+			if sectionAt((knots[i] + knots[i + 1]) / 2) == nil then
+				local sp = spans[i]
+				local steps = math.max(8, math.min(64, math.ceil(sp.length / 8)))
+				local line = {}
+				for k = 0, steps do
+					local t = k / steps
+					local q = {
+						x = hermite(sp.x0, sp.mx0, sp.x1, sp.mx1, t), y = hermite(sp.y0, sp.my0, sp.y1, sp.my1, t),
+						s = sp.start + lengthAt(sp, t), t = t,
+					}
+					line[#line + 1] = q
+					whole[#whole + 1] = q
+				end
+				lines[i] = line
+			end
+		end
+		local streets = #whole > 0 and opts.curves(whole, "ground") or {}
+		for i = 1, n - 1 do
+			local list = {}
+			for _, c in ipairs(lines[i] ~= nil and #streets > 0 and M.crossings(lines[i], streets) or {}) do
+				local sp = spans[i]
+				local s = sp.start + lengthAt(sp, c.t)
+				local curve = c.curve
+				local streetLength = M.edgeLength(curve.p0, curve.t0, curve.p1, curve.t1)
+				local before = list[#list]
+				if s - knots[i] >= M.CROSSING_ROOM and knots[i + 1] - s >= M.CROSSING_ROOM
+					and (before == nil or s - before.s >= M.CROSSING_ROOM)
+					and c.u * streetLength >= M.CROSSING_ROOM / 2 and (1 - c.u) * streetLength >= M.CROSSING_ROOM / 2 then
+					local q = M.edgeAt(curve.p0, curve.t0, curve.p1, curve.t1, c.u)
+					local entry = { t = c.t, s = s, x = q.x, y = q.y, z = q.z, edge = c.id, u = c.u, sin = c.sin }
+					list[#list + 1] = entry
+					levelAll[#levelAll + 1] = entry
+				end
+			end
+			onStreet[i] = list
+		end
+	end
+
+	-- The knots of the height profile: the waypoints, the level stretches of the sections, and the
+	-- level crossings at the height of their street.
 	local profile = {}
 	local function addKnot(s, z, slope)
 		local last = profile[#profile]
@@ -362,6 +448,7 @@ function M.plan(points, opts, heightAt)
 			addKnot(knots[i], pts[i].z, pts[i].slope)
 		end
 		if i < n then
+			for _, c in ipairs(onStreet[i] or {}) do addKnot(c.s, c.z) end
 			for _, sec in ipairs(sections) do
 				for _, p in ipairs(sec.plateaus) do
 					if p.lo > knots[i] and p.lo < knots[i + 1] then
@@ -410,13 +497,6 @@ function M.plan(points, opts, heightAt)
 			hermiteD(a.z, slopes[hint] * h, b.z, slopes[hint + 1] * h, u) / h
 	end
 
-	local function lengthAt(sp, t)
-		local f = t * M.SAMPLES
-		local k = math.floor(f)
-		if k >= M.SAMPLES then return sp.length end
-		return sp.table[k + 1] + (sp.table[k + 2] - sp.table[k + 1]) * (f - k)
-	end
-
 	-- Position, direction, height and slope at parameter t of span i.
 	local function at(i, t)
 		local sp = spans[i]
@@ -432,8 +512,13 @@ function M.plan(points, opts, heightAt)
 	local plan = {
 		nodes = {}, edges = {}, pieces = {},
 		length = knots[n], maxSlope = 0, bridgeLength = 0, tunnelLength = 0, limit = maxSlope,
-		crossings = allCrossings, minRadius = math.huge, speeds = {}, slopes = {},
+		crossings = allCrossings, minRadius = math.huge, speeds = {}, slopes = {}, levelCrossings = levelAll,
+		kinks = {},
 	}
+	-- The waypoints where two straight spans meet at an angle, by their place in the input.
+	for i = 1, n do
+		if dirs[i].kink then plan.kinks[#plan.kinks + 1] = pts[i].index end
+	end
 	-- How much each crossing lacks: the height the path has there against the height it needs.
 	for _, c in ipairs(allCrossings) do
 		c.have = heightAt2(c.s)
@@ -449,10 +534,25 @@ function M.plan(points, opts, heightAt)
 
 	local last = addNode(1, 0, pts[1].index)
 	for i = 1, n - 1 do
-		local count = math.max(1, math.floor(spans[i].length / edgeLength + 0.5))
+		-- The stretches of the span: from waypoint to waypoint, cut at its level crossings.
+		local cuts = { { t = 0 } }
+		for _, c in ipairs(onStreet[i] or {}) do cuts[#cuts + 1] = c end
+		cuts[#cuts + 1] = { t = 1 }
+		for part = 1, #cuts - 1 do
+		local ta, tb = cuts[part].t, cuts[part + 1].t
+		local partLength = lengthAt(spans[i], tb) - lengthAt(spans[i], ta)
+		local count = math.max(1, math.floor(partLength / edgeLength + 0.5))
 		for k = 1, count do
-			local t0, t1 = (k - 1) / count, k / count
-			local node = addNode(i, t1, k == count and pts[i + 1].index or nil)
+			local t0, t1 = ta + (tb - ta) * (k - 1) / count, ta + (tb - ta) * k / count
+			if k == count then t1 = tb end
+			local node = addNode(i, t1, k == count and tb >= 1 and pts[i + 1].index or nil)
+			if k == count and tb < 1 then
+				-- The node of a level crossing sits on the street.
+				local c = cuts[part + 1]
+				local q = plan.nodes[node]
+				q.x, q.y, q.z = c.x, c.y, c.z
+				q.crossing = { edge = c.edge, u = c.u }
+			end
 			local a, b = plan.nodes[last], plan.nodes[node]
 			local edge = { n0 = last, n1 = node, length = b.s - a.s, span = i, kind = "ground", maxSlope = 0 }
 			-- Ground clearance along the edge decides its kind.
@@ -518,6 +618,7 @@ function M.plan(points, opts, heightAt)
 			end
 			plan.edges[#plan.edges + 1] = edge
 			last = node
+		end
 		end
 	end
 	for _, piece in ipairs(plan.pieces) do piece.kind = plan.edges[piece.edge].kind end
