@@ -292,6 +292,40 @@ return function(B)
 		return false
 	end
 
+	-- Draws signs of several rows ({ rows = { { text, unit, plate }, ... }, x, y, z, size, up }): the
+	-- rows one right under the other, all as wide as the widest, the first on top. Each stands centred
+	-- above its place, where it covers no button and no earlier sign: it moves up until it is free.
+	local function placeBlocks(bag, blocks, taken)
+		for _, bl in ipairs(blocks) do
+			local size = bl.size
+			local pad = size * 0.3
+			local width = 0
+			for _, row in ipairs(bl.rows) do width = math.max(width, signWidth(row.text, row.unit, size)) end
+			local rowHeight = size + 2 * pad
+			local height = rowHeight * #bl.rows
+			local left, up = -width / 2 - pad, bl.up - pad
+			if screenBox(bl.x, bl.y, bl.z, 0, 0, 1, 1) ~= nil then
+				for k = 0, 5 do
+					local box = screenBox(bl.x, bl.y, bl.z, left, bl.up - pad + k * rowHeight, left + width + 2 * pad, bl.up - pad + k * rowHeight + height)
+					if not overlaps(box, taken) or k == 5 then
+						if k == 5 then box = screenBox(bl.x, bl.y, bl.z, left, up, left + width + 2 * pad, up + height) else up = bl.up - pad + k * rowHeight end
+						taken[#taken + 1] = box
+						break
+					end
+				end
+			end
+			local b = board(bl.x, bl.y, bl.z)
+			local white = color("label")
+			for k, row in ipairs(bl.rows) do
+				local bottom = up + (#bl.rows - k) * rowHeight
+				boardPlate(bag, b, left, bottom, left + width + 2 * pad, bottom + rowHeight, plateColor(row.plate))
+				local start = -signWidth(row.text, row.unit, size) / 2
+				writeText(bag, b, row.text, start, bottom + pad, size, white)
+				if row.unit ~= nil then writeText(bag, b, row.unit, start + (glyphs.width(row.text) + UNIT_GAP) * size, bottom + pad, size * UNIT_SIZE, white) end
+			end
+		end
+	end
+
 	-- Draws the signs ({ text, x, y, z, size, plate, left (nil: centred), up, optional }) in their
 	-- order, each where it covers no button and no earlier sign: it moves up a row at a time until it
 	-- is free. An optional sign that finds no room in two rows is left out.
@@ -407,7 +441,7 @@ return function(B)
 		local radius = markerRadius()
 		local base = radius * 0.2
 		S.cam = cameraBasis()
-		local heights, slopes, speeds = {}, {}, {}
+		local heights, blocks = {}, {}
 		-- Over the game's track preview the line is only the slope marking.
 		local line = S.preview ~= nil and base * 0.6 or base
 		if plan ~= nil then
@@ -446,25 +480,40 @@ return function(B)
 			for _, c in ipairs(plan.levelCrossings or {}) do
 				bag[#bag + 1] = ringEdge(c.x, c.y, c.z, radius * 0.55, color("crossing"), base * 0.6)
 			end
-			-- The speed limit of each stretch, in km/h: a blue sign above its middle. A stretch that
-			-- differs from the last one shown by 2 km/h or less gets none.
-			local shown
-			for _, sp in ipairs(plan.speeds or {}) do
-				local value, unit = shownSpeed(sp.kmh)
-				if shown == nil or math.abs(value - shown) > 2 then
-					shown = value
-					speeds[#speeds + 1] = {
-						text = tostring(value), unit = unit, x = sp.x, y = sp.y, z = sp.z, size = radius * 0.85, plate = "speed",
-						up = radius * 0.8, optional = true,
-					}
+			-- Each section has one sign above its middle, as the game's own track tool has: its lowest
+			-- speed, and right under it its steepest slope in the colour of the marking.
+			local slowest = {}
+			for _, edge in ipairs(plan.edges) do
+				if edge.speed ~= nil and edge.span ~= nil then
+					local sl = slowest[edge.span]
+					if sl == nil then
+						sl = { least = edge.speed, most = edge.speed, edge = edge }
+						slowest[edge.span] = sl
+					end
+					if edge.speed < sl.least then sl.least, sl.edge = edge.speed, edge end
+					if edge.speed > sl.most then sl.most = edge.speed end
 				end
 			end
-			-- The steepest slope between each two waypoints, in percent: a sign in the colour of the marking.
 			for _, sl in ipairs(plan.slopes or {}) do
-				slopes[#slopes + 1] = {
-					text = string.format("%.1f%%", sl.slope * 100), x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85,
-					plate = geo.slopeClass(sl.slope, limit), up = radius * 0.8,
-				}
+				local rows = {}
+				local slow = sl.span ~= nil and slowest[sl.span] or nil
+				if slow ~= nil then
+					local value, unit = shownSpeed(math.floor(slow.least * 3.6 + 0.5))
+					rows[#rows + 1] = { text = tostring(value), unit = unit, plate = "speed" }
+					-- Where a section is slower in one place than elsewhere, a dot on the line marks the
+					-- place, unless it is at a waypoint, whose ring is there.
+					if (slow.most - slow.least) * 3.6 > 2 then
+						local a, b = plan.nodes[slow.edge.n0], plan.nodes[slow.edge.n1]
+						local x, y, z = (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2
+						local free = true
+						for _, p in ipairs(S.points) do
+							if p.ex ~= nil and (p.ex - x) ^ 2 + (p.ey - y) ^ 2 < (radius * 2.5) ^ 2 then free = false end
+						end
+						if free then bag[#bag + 1] = ringEdge(x, y, z, radius * 0.22, color("speed"), base * 1.5) end
+					end
+				end
+				rows[#rows + 1] = { text = string.format("%.1f%%", sl.slope * 100), plate = geo.slopeClass(sl.slope, limit) }
+				blocks[#blocks + 1] = { rows = rows, x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85, up = radius * 0.8 }
 			end
 		end
 		-- The guides, while the path leads to the cursor: dashed lines and arcs from the last waypoint.
@@ -572,8 +621,7 @@ return function(B)
 			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end
 		placeSigns(bag, heights, taken)
-		placeSigns(bag, slopes, taken)
-		placeSigns(bag, speeds, taken)
+		placeBlocks(bag, blocks, taken)
 		-- The speeds of the guides last, and only where nothing else is.
 		for _, sg in ipairs(guideLabels) do
 			local width = signWidth(sg.text, sg.unit, sg.size)
