@@ -1821,6 +1821,45 @@ local function make()
 		end
 	end
 
+	-- For the debug log: the streets and tracks around (x, y) as the game holds them, edge by edge,
+	-- with their nodes. To see how the game's own tool lays something out, e.g. a level crossing.
+	local function dumpAround(x, y, radius)
+		local ok, err = pcall(function()
+			local nodes, order = {}, {}
+			local function f(v) return string.format("%.2f,%.2f,%.2f", v.x, v.y, v.z) end
+			say(string.format("dump around %.1f, %.1f (%d m):", x, y, radius))
+			for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
+				local e = component(id, "BASE_EDGE")
+				if e ~= nil then
+					local p0, t0, p1, t1 = edgeCurve(e)
+					local length = p0 ~= nil and geo.edgeLength(p0, t0, p1, t1) or -1
+					local types = api.type.enum.BaseEdgeType
+					say(string.format("  edge %d %s%s | nodes %d > %d | %.2f m | p0 %s t0 %s | p1 %s t1 %s | objects %d | template %s",
+						id, isTrack(e) and "track" or "street", e.type == types.BRIDGE and " bridge" or (e.type == types.TUNNEL and " tunnel" or ""),
+						e.node0, e.node1, length, p0 and f(p0) or "?", f(e.tangent0), p1 and f(p1) or "?", f(e.tangent1),
+						#(e.objects or {}), tostring(e.roadTemplate)))
+					for _, n in ipairs({ e.node0, e.node1 }) do
+						if not nodes[n] then
+							nodes[n] = true
+							order[#order + 1] = n
+						end
+					end
+				end
+			end
+			for _, n in ipairs(order) do
+				local node = component(n, "BASE_NODE")
+				local segments = api.engine.system.streetSystem.getNodeSegments(n) or {}
+				local list = {}
+				for k = 1, #segments do list[k] = tostring(segments[k]) end
+				local crossing = "?"
+				pcall(function() crossing = tostring(api.engine.system.railRoadCrossingSystem.getRailroadCrossingForNode(n)) end)
+				say(string.format("  node %d at %s | edges %s | crossing %s | junction settings %s", n, node and f(node.position) or "?",
+					table.concat(list, " "), crossing, component(n, "BASE_NODE_CONFIG") ~= nil and "yes" or "no"))
+			end
+		end)
+		if not ok then warn("dump failed: " .. tostring(err)) end
+	end
+
 	local shownLength   -- set with the units, further down
 
 	-- Where and why the game refuses the path, as far as that can be told. The game only names kinds
@@ -2840,6 +2879,13 @@ local function make()
 						dropLead()
 						S.lastRemove = os.clock()
 					end
+				end
+				-- With the debug log on, a right click in the open while nothing is drawn writes down what
+				-- stands around the cursor.
+				if moved <= CLICK_MAX_PX and not S.leading and debugOn() and os.clock() - (S.dumpAt or 0) > 0.3 then
+					S.dumpAt = os.clock()
+					local pos = cursor()
+					if pos ~= nil and pickPoint(pos) == nil then dumpAround(pos.x, pos.y, 60) end
 				end
 				-- A right click is this tool's, whatever it did: left to the game, it closes the tool.
 				-- A drag with the right button stays the game's.
