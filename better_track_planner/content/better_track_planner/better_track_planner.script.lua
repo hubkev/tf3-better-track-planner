@@ -1357,17 +1357,20 @@ local function make()
 		if viz ~= nil then bag[#bag + 1] = viz end
 	end
 
+	local SIGN_ALPHA, BUTTON_ALPHA = 0.72, 0.86
 	local PLATES = {
-		dark = { 0.07, 0.09, 0.13, 0.90 },
-		speed = { 0.14, 0.36, 0.62, 0.94 },
-		green = { 0.08, 0.42, 0.18, 0.94 },
-		yellow = { 0.66, 0.48, 0.04, 0.94 },
-		red = { 0.66, 0.10, 0.10, 0.94 },
-		bridge = { 0.85, 0.42, 0.04, 0.96 },
-		tunnel = { 0.48, 0.28, 0.80, 0.96 },
-		shape = { 0.14, 0.36, 0.62, 0.96 },
-		build = { 0.10, 0.55, 0.22, 0.96 },
-		white = { 1.00, 1.00, 1.00, 0.96 },
+		-- Signs let the ground show through, as the signs of the game's own tools do. Buttons a little less.
+		dark = { 0.07, 0.09, 0.13, SIGN_ALPHA },
+		panel = { 0.07, 0.09, 0.13, BUTTON_ALPHA },
+		speed = { 0.14, 0.36, 0.62, SIGN_ALPHA },
+		green = { 0.08, 0.42, 0.18, SIGN_ALPHA },
+		yellow = { 0.66, 0.48, 0.04, SIGN_ALPHA },
+		red = { 0.66, 0.10, 0.10, SIGN_ALPHA },
+		bridge = { 0.85, 0.42, 0.04, BUTTON_ALPHA },
+		tunnel = { 0.48, 0.28, 0.80, BUTTON_ALPHA },
+		shape = { 0.14, 0.36, 0.62, BUTTON_ALPHA },
+		build = { 0.10, 0.55, 0.22, BUTTON_ALPHA },
+		white = { 1.00, 1.00, 1.00, BUTTON_ALPHA },
 	}
 	local function plateColor(name)
 		local c = PLATES[name] or PLATES.dark
@@ -1382,12 +1385,15 @@ local function make()
 		local pad = size * 0.3
 		boardPlate(bag, b, left - pad, up - pad, left + glyphs.width(text) * size + pad, up + size + pad, plateColor(plate))
 		local white = color("label")
+		-- Columns side by side overlap by a hair, so no gap shows between them.
+		local seam = size * 0.004
 		local ox = left
 		for i = 1, #text do
 			local g = glyphs.font[string.sub(text, i, i)]
 			if g ~= nil then
-				for _, st in ipairs(g.strokes) do
-					boardLine(bag, b, ox + st[1] * size, up + st[2] * size, ox + st[3] * size, up + st[4] * size, white, size * 0.13)
+				-- Each character is filled columns: see tp_glyphs.lua.
+				for _, run in ipairs(g.runs) do
+					boardPlate(bag, b, ox + run[1] * size, up + run[2] * size, ox + run[3] * size + seam, up + run[4] * size, white)
 				end
 				ox = ox + (g.width + glyphs.GAP) * size
 			end
@@ -1449,27 +1455,30 @@ local function make()
 		local b = board(at.x, at.y, at.z)
 		local half = radius * 0.95
 		if S.over == (name or kind) then
-			-- Under the cursor: a white rim around it.
-			local rim = half + radius * 0.16
-			boardPlate(bag, b, -rim, -rim, rim, rim, color("label"))
+			-- Under the cursor: a white rim around it. Four bars, not a plate: the button lets what is
+			-- behind it show through.
+			local rim, white = half + radius * 0.16, color("label")
+			boardPlate(bag, b, -rim, half, rim, rim, white)
+			boardPlate(bag, b, -rim, -rim, rim, -half, white)
+			boardPlate(bag, b, -rim, -half, -half, half, white)
+			boardPlate(bag, b, half, -half, rim, half, white)
 		end
 		local col = color(tint == "white" and "selected" or tint or kind)
-		boardPlate(bag, b, -half, -half, half, half, plateColor(on and (tint or kind) or "dark"))
+		boardPlate(bag, b, -half, -half, half, half, plateColor(on and (tint or kind) or "panel"))
 		if not on then
 			local frame = radius * 0.1
-			boardLine(bag, b, -half, -half, half, -half, col, frame)
-			boardLine(bag, b, -half, half, half, half, col, frame)
-			boardLine(bag, b, -half, -half, -half, half, col, frame)
-			boardLine(bag, b, half, -half, half, half, col, frame)
+			boardPlate(bag, b, -half, half - frame, half, half, col)
+			boardPlate(bag, b, -half, -half, half, -half + frame, col)
+			boardPlate(bag, b, -half, -half + frame, -half + frame, half - frame, col)
+			boardPlate(bag, b, half - frame, -half + frame, half, half - frame, col)
 		end
 		local ink = on and color(tint == "white" and "ink" or "label") or col
+		-- The picture is filled columns: see tp_glyphs.lua.
 		local icon = glyphs.icons[kind]
-		local k = half * 0.66
-		for _, pl in ipairs(icon.plates) do
-			boardPlate(bag, b, pl[1] * k, pl[2] * k, pl[3] * k, pl[4] * k, ink)
-		end
-		for _, st in ipairs(icon.strokes) do
-			boardLine(bag, b, st[1] * k, st[2] * k, st[3] * k, st[4] * k, ink, icon.thick * k)
+		local k = half * 0.74
+		local seam = k * 0.006
+		for _, run in ipairs(icon.runs) do
+			boardPlate(bag, b, run[1] * k, run[2] * k, run[3] * k + seam, run[4] * k, ink)
 		end
 		local box = screenBox(at.x, at.y, at.z, -half, -half, half, half)
 		if taken ~= nil and box ~= nil then taken[#taken + 1] = box end

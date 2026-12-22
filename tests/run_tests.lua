@@ -688,7 +688,7 @@ check(hint() == "This section runs on the ground. Click: make it a bridge.", "ho
 local lit = drawn()
 world.cursor = { x = 300, y = 2300, z = 100 }
 check(string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
-check(drawn() == lit - 1, "hover: the button under the cursor has a rim (" .. lit .. " / " .. drawn() .. ")")
+check(drawn() == lit - 4, "hover: the button under the cursor has a rim (" .. lit .. " / " .. drawn() .. ")")
 world.cursor = aim(0, 2000, 115)
 check(string.find(hint(), "Drag up or down", 1, true) ~= nil, "hover: the height handle says what it does")
 -- a click on the line beside the button still puts a waypoint in
@@ -952,12 +952,13 @@ if rawget(_G, "SCENE") then
 	local c = exports.spanControls().span2
 	world.cursor = aim(c.x, c.y, c.z)
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	click(150, 9030)
 	frame()
 	c = exports.spanControls().shape3
 	world.cursor = aim(c.x, c.y, c.z)
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	click(150, 9030)
+	-- the raised waypoint is taken at its ring, 9 m above its ground spot
+	world.cursor = aim(150, 9030, 109)
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
 	world.cursor = nil
 	frame()
 	local out = {}

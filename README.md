@@ -77,11 +77,11 @@ git clone https://github.com/hubkev/tf3-better-track-planner.git
 | `better_track_planner/` | The mod, exactly as the game loads and uploads it |
 | `better_track_planner/content/better_track_planner/better_track_planner.script.lua` | The tool: input, overlay, preview, build |
 | `better_track_planner/content/better_track_planner/tp_geometry.lua` | Path geometry: curves, height profile, crossings (no game API) |
-| `better_track_planner/content/better_track_planner/tp_glyphs.lua` | Line font and icons of the overlay |
+| `better_track_planner/content/better_track_planner/tp_glyphs.lua` | Digits and icons of the overlay (generated, see below) |
 | `better_track_planner/strings.json` | Texts, English and German |
 | `better_track_planner/_metadata/` | Mod Hub page: description, cover (`0.png`), gallery, mod.io id |
 | `tests/` | Tests against a stub of the game API, and a renderer for the overlay |
-| `tools/` | Helper scripts |
+| `tools/` | Helper scripts, and the artwork of the icons in `tools/icons/` |
 
 ### Link the working copy into the game
 
@@ -117,6 +117,19 @@ python tests/render.py better_track_planner out/overlay.png 150 8930 170 150 903
 
 The stub is a model of the game, not the game: what passes here still has to be tried in it.
 
+### Digits and icons
+
+The overlay of the mod can only draw lines, so digits and icons are stored as narrow filled
+columns in `tp_glyphs.lua`. That file is generated:
+
+```
+pip install pillow
+python tools/make_glyphs.py [path to a .ttf]
+```
+
+The icons come from `tools/icons/<name>.png` (256 x 256, opaque where the icon is; the colour
+comes from the button). The digits are rendered from a font file, by default Carlito Bold.
+
 ### Publish
 
 1. Raise `revision` in `better_track_planner/mod.json`.
@@ -129,7 +142,8 @@ The stub is a model of the game, not the game: what passes here still has to be 
 keep the copyright notice; a mention of Better Track Planner where you use it is appreciated.
 
 The screenshots in `better_track_planner/_metadata/` show Transport Fever 3 by Urban Games and
-are not covered by the licence.
+are not covered by the licence. The shapes of the digits in `tp_glyphs.lua` are rendered from
+the font Carlito, which is under the SIL Open Font License 1.1.
 
 ## AI disclosure
 
