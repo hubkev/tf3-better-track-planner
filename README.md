@@ -44,12 +44,12 @@ From the Mod Hub in the game, or by hand:
 - Click on the ground: set a waypoint. Click on the path: insert one. Drag: move it.
 - Right click on a waypoint: remove it.
 - Above the selected waypoint: height handle (drag) | back to the ground.
-- Beside the middle of each section: its two buttons. The left one switches the section between
-  ground, bridge and tunnel; neighbouring sections of one kind are one bridge or tunnel. The
-  right one switches it between curve and straight.
+- Beside the middle of each section: its two buttons. Move the cursor onto one and its choices
+  open in a row. The left one makes the section ground, bridge or tunnel; neighbouring sections
+  of one kind are one bridge or tunnel. The right one makes it a curve or straight.
 - Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from
   it, at the track's height. Where both ends of a section are beside the same run of track, on
-  the same side, the right button has a third setting: the section follows that track.
+  the same side, the right button has a third choice: the section follows that track.
 - Yellow ring on a street: a level crossing is built there. A street with a stop or a sign on
   it, a street on a bridge and existing tracks cannot be crossed on the ground.
 - Hold the cursor on a button to read what it does.

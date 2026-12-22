@@ -1,7 +1,8 @@
 """Draws the overlay lines of the test scene to a PNG, to judge signs and icons without the game.
 
 Needs Python 3, lupa and Pillow. Usage:
-  python tests/render.py <mod folder> <out.png> <eye x y z> <look x y z>
+  python tests/render.py <mod folder> <out.png> <eye x y z> <look x y z> [<section> span|shape]
+The last two open the menu of a button of that section.
 Example: python tests/render.py better_track_planner out.png 150 8930 170 150 9030 109
 """
 import sys, math, importlib, os
@@ -12,6 +13,8 @@ m = importlib.import_module("lupa.lua54")
 lua = m.LuaRuntime(unpack_returned_tuples=True)
 lua.globals().MOD_ROOT = root
 lua.execute("SCENE = { eye = { x = %f, y = %f, z = %f }, look = { x = %f, y = %f } }" % (eye + look[:2]))
+if len(sys.argv) > 10:
+    lua.execute('SCENE.menu = { %d, "%s" }' % (int(sys.argv[9]), sys.argv[10]))
 lua.execute(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tests.lua"), encoding="utf-8").read())
 edges = [[e[i] for i in range(1, 13)] for e in lua.globals().SCENE_OUT.values()]
 W, H, S = 1500, 800, 2

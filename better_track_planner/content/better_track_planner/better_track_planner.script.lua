@@ -928,6 +928,41 @@ local function make()
 		return out
 	end
 
+	-- The menu of a button of a section: while the cursor is on the button, the choices stand in a row
+	-- that starts on the button and runs to the right. S.menu = { name (the button), index (the
+	-- waypoint the section starts at), what ("kind" or "shape") }. A choice is "pick:" and its name.
+	local PICK = "pick:"
+	local canFollow
+	local function pickOf(control)
+		if type(control) ~= "string" or string.sub(control, 1, #PICK) ~= PICK then return nil end
+		return string.sub(control, #PICK + 1)
+	end
+	local function menuChoices()
+		local menu = S.menu
+		local p = menu and S.points[menu.index]
+		if p == nil or S.points[menu.index + 1] == nil then return nil end
+		if menu.what == "kind" then return { "ground", "bridge", "tunnel" }, p.seg or "ground" end
+		local choices = { "curve", "straight" }
+		-- Following a track is only on offer where the section can.
+		if p.follow or canFollow(menu.index) then choices[3] = "parallel" end
+		return choices, p.follow and "parallel" or (p.straight and "straight" or "curve")
+	end
+	-- Where the choices of the open menu are: { ["pick:bridge"] = place, ... }, their names in order,
+	-- and the choice that is in force.
+	local function menuControlsAt()
+		local choices, current = menuChoices()
+		if choices == nil then return nil end
+		local base = (spanControlsAt() or {})[S.menu.name]
+		if base == nil then return nil end
+		local step = markerRadius() * SPAN_BUTTON * 2.1
+		local out, order = {}, {}
+		for k, name in ipairs(choices) do
+			out[PICK .. name] = onBoard(base.x, base.y, base.z, (k - 1) * step, 0)
+			order[k] = name
+		end
+		return out, order, current
+	end
+
 	-- The two buttons below the last waypoint, side by side on the screen: build the path (left), drop
 	-- it (right). nil while there is nothing to build.
 	local function pathControlsAt()
@@ -1055,7 +1090,7 @@ local function make()
 	-- Makes the section after waypoint `index` straight, or a curve again.
 	-- Whether the section after waypoint `index` can follow a track: both its ends are beside one
 	-- run of track, on the same side.
-	local function canFollow(index)
+	canFollow = function(index)
 		local p, q = S.points[index], S.points[index + 1]
 		if p == nil or q == nil or p.side == nil or q.side == nil then return false end
 		local ok, vias = pcall(followVias, p.side, q.side)
@@ -1075,6 +1110,17 @@ local function make()
 		else
 			p.straight = true
 		end
+		S.status = nil
+		bump()
+	end
+
+	-- Makes the section after waypoint `index` a "curve", "straight" or "parallel" to the track beside it.
+	local function setShape(index, shape)
+		local p = S.points[index]
+		if p == nil or S.points[index + 1] == nil or S.busy then return end
+		if shape == "parallel" and not canFollow(index) then return end
+		p.straight = shape == "straight" or nil
+		p.follow = shape == "parallel" or nil
 		S.status = nil
 		bump()
 	end
@@ -1584,6 +1630,7 @@ local function make()
 		-- Signs let the ground show through, as the signs of the game's own tools do. Buttons a little less.
 		dark = { 0.07, 0.09, 0.13, SIGN_ALPHA },
 		panel = { 0.07, 0.09, 0.13, BUTTON_ALPHA },
+		menu = { 0.03, 0.04, 0.06, 0.92 },
 		speed = { 0.14, 0.36, 0.62, SIGN_ALPHA },
 		green = { 0.08, 0.42, 0.18, SIGN_ALPHA },
 		yellow = { 0.66, 0.48, 0.04, SIGN_ALPHA },
@@ -1841,8 +1888,11 @@ local function make()
 		local taken = {}
 		local buttons = {}
 		-- Each section has its button beside the path: the picture says what the section is.
+		local menu = S.menu
 		for name, place in pairs(spanControlsAt() or {}) do
-			if spanOf(name) ~= nil then
+			if menu ~= nil and (spanOf(name) or shapeOf(name)) == menu.index and (name == menu.name or menu.what == "kind") then
+				-- Under the open menu.
+			elseif spanOf(name) ~= nil then
 				local kind = S.points[spanOf(name)].seg or "ground"
 				buttonEdges(buttons, kind, place, kind ~= "ground", radius * SPAN_BUTTON, nil, taken, name)
 			else
@@ -1867,6 +1917,19 @@ local function make()
 		placeSigns(bag, slopes, taken)
 		placeSigns(bag, speeds, taken)
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
+		-- The open menu over everything: its choices in a row, the one in force in its colour.
+		local places, order, current = menuControlsAt()
+		if places ~= nil then
+			local size = radius * SPAN_BUTTON
+			local first, last = places[PICK .. order[1]], places[PICK .. order[#order]]
+			local b = board(first.x, first.y, first.z)
+			local reach = size * 0.95 + radius * 0.25
+			boardPlate(bag, b, -reach, -reach, (#order - 1) * size * 2.1 + reach, reach, plateColor("menu"))
+			for _, name in ipairs(order) do
+				local tint = menu.what == "shape" and "shape" or nil
+				buttonEdges(bag, name, places[PICK .. name], name == current, size, tint, nil, PICK .. name)
+			end
+		end
 		return bag
 	end
 
@@ -1876,6 +1939,11 @@ local function make()
 		local controls = controlsAt() or {}
 		for name, place in pairs(pathControlsAt() or {}) do controls[name] = place end
 		local control, controlAngle
+		if ray ~= nil and S.menu ~= nil then
+			-- The open menu lies over whatever is behind it.
+			local choice = controlUnder(menuControlsAt() or {}, ray, PICK_ANGLE * 0.6, markerRadius())
+			if choice ~= nil then return choice, nil end
+		end
 		if ray ~= nil then
 			control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6)
 			-- The buttons of the sections are smaller and stand close to the line: they are taken only
@@ -1890,22 +1958,19 @@ local function make()
 
 	-- What the button under the cursor does, in words.
 	local function controlText(control)
-		local span = spanOf(control)
-		if span ~= nil then
-			local p = S.points[span]
-			if p == nil then return nil end
-			if p.seg == "bridge" then return tr("This section is a bridge. Click: make it a tunnel.") end
-			if p.seg == "tunnel" then return tr("This section is a tunnel. Click: back to the ground.") end
-			return tr("This section runs on the ground. Click: make it a bridge.")
-		elseif shapeOf(control) ~= nil then
-			local p = S.points[shapeOf(control)]
-			if p == nil then return nil end
-			if p.follow then return tr("This section follows the track beside it. Click: make it a curve.") end
-			if p.straight then
-				return tr(canFollow(shapeOf(control)) and "This section is straight. Click: let it follow the track beside it."
-					or "This section is straight. Click: make it a curve.")
-			end
-			return tr("This section is a curve. Click: make it straight.")
+		local choice = pickOf(control)
+		if choice == "ground" then
+			return tr("Ground: the track lies on the terrain.")
+		elseif choice == "bridge" then
+			return tr("Bridge: level, above everything it crosses.")
+		elseif choice == "tunnel" then
+			return tr("Tunnel: level, below everything it crosses.")
+		elseif choice == "curve" then
+			return tr("Curve: a smooth bend from waypoint to waypoint.")
+		elseif choice == "straight" then
+			return tr("Straight: a straight line between the two waypoints.")
+		elseif choice == "parallel" then
+			return tr("Parallel: follows the existing track beside it.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -2055,6 +2120,11 @@ local function make()
 			clearPath()
 			return
 		end
+		local choice = pickOf(control)
+		if choice ~= nil and S.menu ~= nil then
+			if S.menu.what == "kind" then setSpan(S.menu.index, choice) else setShape(S.menu.index, choice) end
+			return
+		end
 		if spanOf(control) ~= nil then
 			cycleSpan(spanOf(control))
 			return
@@ -2196,6 +2266,25 @@ local function make()
 				local ok, control = pcall(function() return (controlAt(pos, mouseRay(pos))) end)
 				if ok then over = control end
 			end
+		end
+		-- The cursor on a button of a section opens its menu; the menu stays while the cursor is on it.
+		local menu = S.menu
+		if pickOf(over) == nil then
+			local index = spanOf(over) or shapeOf(over)
+			if index ~= nil then
+				menu = { name = over, index = index, what = spanOf(over) ~= nil and "kind" or "shape" }
+			else
+				menu = nil
+			end
+		end
+		if (menu and menu.name) ~= (S.menu and S.menu.name) then
+			S.menu = menu
+			if menu ~= nil then
+				-- The first choice lies on the button itself.
+				local choices = menuChoices()
+				over = choices and PICK .. choices[1] or over
+			end
+			redraw()
 		end
 		if over ~= S.over then
 			S.over = over
@@ -2462,6 +2551,17 @@ local function make()
 				end
 			end,
 		},
+		-- Not for the game: what the section after a waypoint is, for the tests: its kind and its shape.
+		section = function(index)
+			local p = S.points[index]
+			if p == nil then return nil end
+			return p.seg or "ground", p.follow and "parallel" or (p.straight and "straight" or "curve")
+		end,
+		-- Not for the game: where the choices of the open menu are, for the tests.
+		menuControls = function()
+			local ok, controls = pcall(menuControlsAt)
+			return ok and controls or {}
+		end,
 		-- Not for the game: where the buttons of the sections are, for the tests.
 		spanControls = function()
 			local ok, controls = pcall(spanControlsAt)

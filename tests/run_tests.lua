@@ -444,6 +444,25 @@ local function click(x, y)
 	check(mouse(T.Pressed, 0) == true, "mouse: press is consumed")
 	check(mouse(T.Released, 0) == true, "mouse: release is consumed")
 end
+-- The buttons of a section open a menu under the cursor. choose() goes to the button of section i,
+-- then to the choice in the menu, and clicks it; false when the menu does not offer the choice.
+local KINDS = { ground = true, bridge = true, tunnel = true }
+local function hover(i, what)
+	frame()
+	local c = exports.spanControls()[what .. i]
+	world.cursor = aim(c.x, c.y, c.z)
+	frame(); frame()
+end
+local function choose(i, name)
+	hover(i, KINDS[name] and "span" or "shape")
+	local place = exports.menuControls()["pick:" .. name]
+	if place == nil then return false end
+	world.cursor = aim(place.x, place.y, place.z)
+	frame()
+	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	frame()
+	return true
+end
 
 -- an existing track that ends at (0, 0), running east
 world.nodes[50] = { position = { x = 0, y = 0, z = 100 } }
@@ -676,19 +695,16 @@ local function hint()
 	return tooltip and tooltip.param.message.message or ""
 end
 local function drawn() return #parts(frame()).EdgeRenderable.edges end
-local function pressSpan(i)
-	frame()
-	world.cursor = spanAt(i)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	frame()
-	world.cursor = spanAt(i)
-end
-world.cursor = spanAt(1)
-check(hint() == "This section runs on the ground. Click: make it a bridge.", "hover: the button of a section says what it is and does (" .. hint() .. ")")
+hover(1, "span")
+check(hint() == "Ground: the track lies on the terrain.", "menu: the cursor on the button opens it, the first choice under the cursor (" .. hint() .. ")")
+local offered = exports.menuControls()
+check(offered["pick:ground"] ~= nil and offered["pick:bridge"] ~= nil and offered["pick:tunnel"] ~= nil, "menu: ground, bridge and tunnel are on offer")
+local kinds = exports.spanControls()
+check(near(offered["pick:ground"].x, kinds.span1.x, 1e-6) and near(offered["pick:ground"].z, offered["pick:tunnel"].z, 1e-6), "menu: the row starts on the button and is level")
 local lit = drawn()
 world.cursor = { x = 300, y = 2300, z = 100 }
 check(string.find(hint(), " m | steepest", 1, true) ~= nil, "hover: away from the buttons the path is described (" .. hint() .. ")")
-check(drawn() == lit - 4, "hover: the button under the cursor has a rim (" .. lit .. " / " .. drawn() .. ")")
+check(drawn() < lit and next(exports.menuControls()) == nil, "menu: it closes when the cursor leaves (" .. lit .. " / " .. drawn() .. ")")
 world.cursor = aim(0, 2000, 115)
 check(string.find(hint(), "Drag up or down", 1, true) ~= nil, "hover: the height handle says what it does")
 -- a click on the line beside the button still puts a waypoint in
@@ -696,19 +712,23 @@ click(300, 2000)
 check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "section button: the line beside it still takes a waypoint (" .. tip() .. ")")
 mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 11, 10); mouse(T.Released, 2, 11, 10)
 check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "section button: and the waypoint is gone again")
--- one click: the section is a bridge over the track it crosses, both its ends on the bridge's level
-pressSpan(1)
+-- one click in the menu: the section is a bridge over the track it crosses, both its ends on the bridge's level
+hover(1, "span")
+local onBridge = exports.menuControls()["pick:bridge"]
+world.cursor = aim(onBridge.x, onBridge.y, onBridge.z)
+check(hint() == "Bridge: level, above everything it crosses.", "menu: the choice under the cursor explains itself (" .. hint() .. ")")
+check(choose(1, "bridge"), "menu: bridge can be chosen")
 local text3 = tip()
 check(string.find(text3, "3 waypoints", 1, true) ~= nil and string.find(text3, "Crossings: 1", 1, true) ~= nil and string.find(text3, "Bridge", 1, true) ~= nil,
 	"section: one click makes it a bridge (" .. text3 .. ")")
-check(hint() == "This section is a bridge. Click: make it a tunnel.", "hover: the bridge says what the next click does (" .. hint() .. ")")
-pressSpan(1)
-check(hint() == "This section is a tunnel. Click: back to the ground.", "section: the second click makes it a tunnel (" .. hint() .. ")")
+check(exports.section(1) == "bridge", "menu: the click makes the section what was chosen")
+choose(1, "tunnel")
+check(exports.section(1) == "tunnel", "section: any kind is one click away")
 check(string.find(tip(), "Tunnel", 1, true) ~= nil and string.find(tip(), "Bridge 0 m", 1, true) ~= nil, "section: the tunnel replaces the bridge (" .. tip() .. ")")
-pressSpan(1)
-check(hint() == "This section runs on the ground. Click: make it a bridge.", "section: the third click puts it back on the ground")
+choose(1, "ground")
+check(exports.section(1) == "ground", "section: and back on the ground")
 check(string.find(tip(), "Crossings", 1, true) == nil, "section: on the ground nothing is crossed over or under (" .. tip() .. ")")
-pressSpan(1)
+choose(1, "bridge")
 click(600, 2000)
 text3 = tip()
 check(string.find(text3, "Speed 90 to 100 km/h", 1, true) ~= nil, "speed: the stone bridge allows 90, the track 100 (" .. text3 .. ")")
@@ -756,10 +776,10 @@ mouse(T.Pressed, 0); mouse(T.Released, 0)
 check(string.find(tip(), "4 waypoints", 1, true) ~= nil and math.abs(bridgeLength() - whole) < 10 and string.find(tip(), "Crossings: 1", 1, true) ~= nil,
 	"section: a waypoint put into the bridge keeps it one bridge (" .. tostring(whole) .. " / " .. tip() .. ")")
 local inTwo = bridgeLength()
-pressSpan(2)
+choose(2, "tunnel")
 check(bridgeLength() < inTwo - 100 and string.find(tip(), "Tunnel 0 m", 1, true) == nil, "section: the second half alone becomes a tunnel (" .. tip() .. ")")
-pressSpan(2); pressSpan(2)
-check(bridgeLength() == inTwo, "section: switched once around, it is the same bridge again (" .. tip() .. ")")
+choose(2, "bridge")
+check(bridgeLength() == inTwo, "section: made a bridge again, it is the same bridge (" .. tip() .. ")")
 -- the last waypoint has no section after it: taken away, the bridge ends with the path
 byKey.tpp_undo.onChangeFn(1); byKey.tpp_undo.onChangeFn(1)
 click(900, 2000)
@@ -792,12 +812,11 @@ do
 		local across = ((h.x - k.x) * mx + (h.y - k.y) * my) / math.sqrt(mx * mx + my * my)
 		check(math.abs(h.z - k.z) < 1e-6 and math.abs(across) < 0.5, "shape: the buttons of section " .. i .. " are level with each other (" .. (h.z - k.z) .. ", " .. across .. ")")
 	end
-	world.cursor = shapeAt(1)
-	check(hint2() == "This section is a curve. Click: make it straight.", "shape: the button says what the section is (" .. hint2() .. ")")
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	frame()
-	world.cursor = shapeAt(1)
-	check(hint2() == "This section is straight. Click: make it a curve.", "shape: one click makes it straight (" .. hint2() .. ")")
+	hover(1, "shape")
+	check(hint2() == "Curve: a smooth bend from waypoint to waypoint.", "shape: its menu opens under the cursor (" .. hint2() .. ")")
+	check(exports.menuControls()["pick:straight"] ~= nil and exports.menuControls()["pick:parallel"] == nil, "shape: curve and straight are on offer, parallel only beside a track")
+	choose(1, "straight")
+	check(select(2, exports.section(1)) == "straight", "shape: one click makes it straight")
 	byKey.tpp_build.onChangeFn(1)
 	local sp6 = world.sent[#world.sent].cmd.proposal.streetProposal
 	local offLine, onSpan = 0, 0
@@ -811,19 +830,16 @@ do
 	check(onSpan == 11 and offLine < 1e-6, "shape: the built nodes of the straight section are on one line (" .. onSpan .. ", " .. offLine .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
 	-- the next section straight as well: they meet at an angle
-	world.cursor = shapeAt(2)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	choose(2, "straight")
 	world.cursor = { x = 400, y = 6400, z = 100 }
 	check(string.find(hint2(), "Two straight sections meet at an angle at waypoint 2", 1, true) ~= nil, "shape: two straight sections at an angle are named (" .. hint2() .. ")")
-	world.cursor = shapeAt(2)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	choose(2, "curve")
 	world.cursor = { x = 400, y = 6400, z = 100 }
 	check(string.find(hint2(), "Two straight", 1, true) == nil, "shape: a curve again, the note is gone")
 	-- a waypoint put into the straight section leaves both halves straight
 	click(200, 6000)
 	check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "shape: a waypoint goes into the straight section")
-	world.cursor = shapeAt(2)
-	check(hint2() == "This section is straight. Click: make it a curve.", "shape: both halves stay straight (" .. hint2() .. ")")
+	check(select(2, exports.section(1)) == "straight" and select(2, exports.section(2)) == "straight", "shape: both halves stay straight")
 	world.cursor = { x = 400, y = 6400, z = 100 }
 	check(string.find(hint2(), "Two straight", 1, true) == nil, "shape: two straight halves in one line are no kink")
 	byKey.tpp_clear.onChangeFn(1)
@@ -894,19 +910,12 @@ do
 	local lo, hi = spread()
 	check(hi - lo > 0.3, "beside: as a plain curve the section drifts from the track (" .. lo .. " to " .. hi .. ")")
 	-- the shape button: curve, straight, following the track
-	local function pressShape(i)
-		frame()
-		local c = exports.spanControls()["shape" .. i]
-		world.cursor = aim(c.x, c.y, c.z)
-		mouse(T.Pressed, 0); mouse(T.Released, 0)
-		frame()
-		c = exports.spanControls()["shape" .. i]
-		world.cursor = aim(c.x, c.y, c.z)
-	end
-	pressShape(2)
-	check(hint3() == "This section is straight. Click: let it follow the track beside it.", "follow: offered where both ends are beside one run of track (" .. hint3() .. ")")
-	pressShape(2)
-	check(hint3() == "This section follows the track beside it. Click: make it a curve.", "follow: the next click lets the section follow the track (" .. hint3() .. ")")
+	hover(2, "shape")
+	check(exports.menuControls()["pick:parallel"] ~= nil, "follow: offered where both ends are beside one run of track")
+	local onParallel = exports.menuControls()["pick:parallel"]
+	world.cursor = aim(onParallel.x, onParallel.y, onParallel.z)
+	check(hint3() == "Parallel: follows the existing track beside it.", "follow: the choice explains itself (" .. hint3() .. ")")
+	check(choose(2, "parallel") and select(2, exports.section(2)) == "parallel", "follow: one click lets the section follow the track")
 	lo, hi = spread()
 	check(lo > 4.9 and hi < 5.1, "follow: every built node is 5 m beside the track, round the curve (" .. lo .. " to " .. hi .. ")")
 	check(string.find(tip(), "3 waypoints", 1, true) ~= nil, "follow: the points it is led through are no waypoints (" .. tip() .. ")")
@@ -918,14 +927,13 @@ do
 	lo, hi = spread()
 	check(lo > 4.9 and hi < 5.1, "follow: both halves still follow (" .. lo .. " to " .. hi .. ")")
 	mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 11, 10); mouse(T.Released, 2, 11, 10)
-	pressShape(2)
-	check(hint3() == "This section is a curve. Click: make it straight.", "follow: one more click and it is a curve again (" .. hint3() .. ")")
+	choose(2, "curve")
+	check(select(2, exports.section(2)) == "curve", "follow: and it is a curve again")
 	-- the far end on the other side of the track: the section cannot follow
 	byKey.tpp_undo.onChangeFn(1)
 	bx, by = beside(0.85, -4)
 	click(bx, by)
-	pressShape(2)
-	check(hint3() == "This section is straight. Click: make it a curve.", "follow: not offered when the ends are on different sides (" .. hint3() .. ")")
+	check(choose(2, "parallel") == false, "follow: not offered when the ends are on different sides")
 	-- from far away the sides cannot be told apart: the waypoint docks onto the track instead
 	byKey.tpp_clear.onChangeFn(1)
 	local camera = api.gui.camera
@@ -996,16 +1004,9 @@ do
 	check(#sp5.edgesToAdd == 16 + 2, "level crossing: eight track edges on each side (" .. #sp5.edgesToAdd .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
 	-- as a bridge the section goes over the street instead
-	frame()
-	local c = exports.spanControls().span1
-	world.cursor = aim(c.x, c.y, c.z)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	choose(1, "bridge")
 	check(string.find(tip(), "Level crossings", 1, true) == nil and string.find(tip(), "Crossings: 1", 1, true) ~= nil, "level crossing: none under a bridge (" .. tip() .. ")")
-	frame()
-	c = exports.spanControls().span1
-	world.cursor = aim(c.x, c.y, c.z)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	choose(1, "ground")
 	-- a street with a stop on it is left alone
 	world.edges[70].objects = { 1 }
 	byKey.tpp_undo.onChangeFn(1); click(600, 5000)
@@ -1080,19 +1081,18 @@ if rawget(_G, "SCENE") then
 	click(0, 9000); click(150, 9030); click(330, 9000); click(480, 9040)
 	click(150, 9030)
 	for _ = 1, 9 do byKey.tpp_raise.onChangeFn(1) end
-	frame()
-	local c = exports.spanControls().span2
-	world.cursor = aim(c.x, c.y, c.z)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	frame()
-	c = exports.spanControls().shape3
-	world.cursor = aim(c.x, c.y, c.z)
-	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	choose(2, "bridge")
+	choose(3, "straight")
 	-- the raised waypoint is taken at its ring, 9 m above its ground spot
 	world.cursor = aim(150, 9030, 109)
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
-	world.cursor = nil
-	frame()
+	-- The picture can show the menu of a section: SCENE.menu = { section, "span" or "shape" }.
+	if SCENE.menu ~= nil then
+		hover(SCENE.menu[1], SCENE.menu[2])
+	else
+		world.cursor = nil
+		frame()
+	end
 	local out = {}
 	for _, e in ipairs(parts(frame()).EdgeRenderable.edges) do
 		local g = e.geometry
