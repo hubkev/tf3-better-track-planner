@@ -38,7 +38,7 @@ local function make()
 	local dropLead, controlsAt, spanControlsAt, menuControlsAt = B.dropLead, B.controlsAt, B.spanControlsAt, B.menuControlsAt
 	local pathControlsAt, removePoint, clearPath, changeHeight = B.pathControlsAt, B.removePoint, B.clearPath, B.changeHeight
 	local toGround, build, faults, detailText = B.toGround, B.build, B.faults, B.detailText
-	local Action = B.Action
+	local Action, imperial = B.Action, B.imperial
 
 	-- ---------------------------------------------------------------- toolbar
 
@@ -50,28 +50,50 @@ local function make()
 		return "Enabled"
 	end
 
-	-- The layer of the underground view; nil when the game does not offer it.
-	local undergroundConfig
-	F.undergroundLayer = function()
-		if undergroundConfig == nil then
+	-- What the game shows of the world while the tool is open, as in its own track tool: contour lines
+	-- on the ground, always, and with the underground view the pale, see-through ground. One layer
+	-- for each of the two cases, made once; nil when the game does not offer it.
+	local layers = {}
+	F.undergroundLayer = function(underground)
+		local key = underground and "under" or "plain"
+		if layers[key] == nil then
 			local ok, config = pcall(function()
 				local c = api.type.LayerConfig.new()
-				c.undergroundMode = true
+				if underground then c.undergroundMode = true end
 				return c
 			end)
 			if not ok then
-				warn("underground view failed: " .. tostring(config))
-				undergroundConfig = false
+				warn("layer failed: " .. tostring(config))
+				layers[key] = false
 				return nil
 			end
+			local colors
+			pcall(function() colors = api.gui.genericRep.get(api.gui.genericRep.find("::/gui/layers/layer_colors.gres")).data end)
 			-- The pale ground of the game's own tools; without it the view still works.
-			pcall(function()
-				local colors = api.gui.genericRep.get(api.gui.genericRep.find("::/gui/layers/layer_colors.gres")).data
-				constructionUi.makeWhiteScreen(config, colors)
+			if underground then pcall(function() constructionUi.makeWhiteScreen(config, colors) end) end
+			-- The game's own contour lines: its levels, colours and widths, in metres or in feet as the
+			-- game is set.
+			local okLines, why = pcall(function()
+				local list = imperial() and colors.Terrain.ContoursImperial or colors.Terrain.Contours
+				local lines = {}
+				for k = 1, #list do
+					local from = list[k]
+					local line = api.type.LayerConfig.TerrainContours.Contour.new()
+					local col = from.color
+					if not pcall(function() line.color = col end) then
+						line.color = api.type.Vec4f.new(col[1] or col.x or col.r, col[2] or col.y or col.g, col[3] or col.z or col.b, col[4] or col.w or col.a or 1)
+					end
+					line.level, line.thickness, line.fadeDistance = from.level, from.thickness, from.fadeDistance
+					lines[#lines + 1] = line
+				end
+				local contours = api.type.LayerConfig.TerrainContours.new()
+				contours.contours = lines
+				config.contours = contours
 			end)
-			undergroundConfig = config
+			if not okLines then warn("contour lines failed: " .. tostring(why)) end
+			layers[key] = config
 		end
-		return undergroundConfig or nil
+		return layers[key] or nil
 	end
 
 	local function choice(key, name, tooltip, values, default, uiType)
@@ -163,6 +185,8 @@ local function make()
 			constructions = {},
 			categories = {},
 			params = params,
+			-- contour lines while the tool is open, as the game's own track tool has them
+			terrainContours = true,
 			menuCategory = {
 				categories = {
 					{ category = "rail_tools", order = 5 },

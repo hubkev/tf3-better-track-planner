@@ -543,5 +543,5 @@ return function(B)
 	end
 
 	B.cameraBasis, B.board, B.shownSpeed, B.heightText = cameraBasis, board, shownSpeed, heightText
-	B.overlay = overlay
+	B.overlay, B.imperial = overlay, imperial
 end

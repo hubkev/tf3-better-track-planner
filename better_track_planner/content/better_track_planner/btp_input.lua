@@ -530,10 +530,10 @@ return function(B)
 					selectionOutlineColor1 = mark,
 				},
 			}
-			-- Underground view, as in the game's own track tool: the ground turns pale and see-through,
-			-- and tunnels show.
-			if S.params[KEY_UNDERGROUND] == 1 then
-				local layer = F.undergroundLayer()
+			-- Contour lines on the ground, and with the underground view, as in the game's own track
+			-- tool, the ground pale and see-through so that tunnels show.
+			do
+				local layer = F.undergroundLayer(S.params[KEY_UNDERGROUND] == 1)
 				if layer ~= nil then children[#children + 1] = builtin.LayerConfig{ config = layer } end
 			end
 			local inTheWay = {}

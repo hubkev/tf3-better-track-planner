@@ -193,7 +193,7 @@ rawset(_G, "api", {
 		NodeAndEntity = { new = function() return { comp = {} } end },
 		SegmentAndEntity = { new = function() return { comp = {}, playerOwned = {} } end },
 		SimpleProposal = { new = function() return { streetProposal = {} } end },
-		LayerConfig = { new = function() return {} end },
+		LayerConfig = { new = function() return {} end, TerrainContours = { new = function() return {} end, Contour = { new = function() return {} end } } },
 		Context = ctor(), PlayerOwned = ctor(),
 		LaneConnection = { new = function() return {} end },
 		BaseNodeConfig = { new = function() return { laneConnections = {}, crosswalks = {}, trafficLightConfig = { states = {}, trafficLightType = -1 } } end },
@@ -289,6 +289,14 @@ rawset(_G, "api", {
 		sendCommand = function(cmd, callback) world.sent[#world.sent + 1] = { cmd = cmd, callback = callback } end,
 	},
 	gui = {
+		-- the game's layer colours: two contour lines, every 5 m thin and every 25 m thick
+		genericRep = {
+			find = function(name) return name == "::/gui/layers/layer_colors.gres" and 3 or -1 end,
+			get = function() return { data = { Terrain = {
+				Contours = { { color = { x = 0.1, y = 0.1, z = 0.1, w = 0.5 }, level = 5, thickness = 1, fadeDistance = 900 }, { color = { x = 0.1, y = 0.1, z = 0.1, w = 0.8 }, level = 25, thickness = 2, fadeDistance = 3000 } },
+				ContoursImperial = { { color = { x = 0.1, y = 0.1, z = 0.1, w = 0.5 }, level = 20, thickness = 1, fadeDistance = 900 } },
+			} } } end,
+		},
 		mouse = {
 			Event = { Type = T },
 			hasTerrainPosition = function() return world.cursor ~= nil end,
@@ -1626,12 +1634,18 @@ end
 -- Underground view: the toolbar switch adds the game's layer with the underground mode on.
 do
 	check(byKey.undergroundMode ~= nil and byKey.undergroundMode.defaultIndex == 2, "underground: the switch is in the toolbar, off at first")
-	check(parts(frame()).LayerConfig == nil, "underground: no layer while it is off")
+	local plainLayer = parts(frame()).LayerConfig
+	check(plainLayer ~= nil and plainLayer.config.undergroundMode == nil, "underground: off, the layer leaves the ground as it is")
+	-- contour lines, always: the game's own levels and colours
+	local lines = plainLayer and plainLayer.config.contours and plainLayer.config.contours.contours or {}
+	check(#lines == 2 and lines[1].level == 5 and lines[2].level == 25 and lines[2].thickness == 2 and lines[1].fadeDistance == 900 and lines[1].color.x == 0.1,
+		"contours: the game's contour lines are on the ground while the tool is open (" .. #lines .. ")")
 	byKey.undergroundMode.onChangeFn(1)
 	local layer = parts(frame()).LayerConfig
 	check(layer ~= nil and layer.config.undergroundMode == true, "underground: on, the layer shows what is under the ground")
+	check(layer ~= nil and layer.config.contours ~= nil and #layer.config.contours.contours == 2, "contours: with the underground view too")
 	byKey.undergroundMode.onChangeFn(2)
-	check(parts(frame()).LayerConfig == nil, "underground: off again")
+	check(parts(frame()).LayerConfig.config.undergroundMode == nil, "underground: off again")
 end
 -- The log: with the mod setting off, planning and a refused build write nothing.
 do
