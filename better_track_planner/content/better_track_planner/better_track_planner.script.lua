@@ -1401,7 +1401,7 @@ local function make()
 
 	-- The whole path as one proposal: its edges and nodes, and for an end docked onto a track the
 	-- two halves that replace that track.
-	local function makeProposal(plan, preview)
+	local function makeProposal(plan, preview, tweak)
 		local templateName, template = trackTemplate()
 		local kinds = api.type.enum.BaseEdgeType
 		local bridgeIndex = structureId(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge")
@@ -1621,6 +1621,8 @@ local function make()
 			end
 		end
 
+		-- For the trials of the debug log: the lists as they would go to the game, to be changed.
+		if tweak ~= nil then nodes, edges, removed = tweak(nodes, edges, removed) end
 		local proposal = api.type.SimpleProposal.new()
 		proposal.streetProposal.nodesToAdd = nodes
 		proposal.streetProposal.edgesToAdd = edges
@@ -1858,6 +1860,121 @@ local function make()
 			end
 		end)
 		if not ok then warn("dump failed: " .. tostring(err)) end
+	end
+
+	-- For the debug log, to find out why the game refuses a crossing: the path as it stands is put
+	-- to the game's check (nothing is built) in several ways that each leave out or change one thing,
+	-- and each verdict is written down.
+	local function crossingTrials()
+		local proposals = api.engine.util.proposal
+		local plan = currentPlan()
+		if not (proposals ~= nil and proposals.makeProposalData ~= nil) or plan == nil or #(plan.levelCrossings or {}) == 0 then return end
+		local function shared(nodes, edges)
+			-- the new nodes that a street and a track both end at
+			local street, track, out = {}, {}, {}
+			for _, e in ipairs(edges) do
+				local set = e.type == SEGMENT_STREET and street or track
+				set[e.comp.node0], set[e.comp.node1] = true, true
+			end
+			for _, n in ipairs(nodes) do
+				if street[n.entity] and track[n.entity] then out[n.entity] = true end
+			end
+			return out
+		end
+		local trials = {
+			{ "as the mod lays it", nil },
+			{ "only the street in two parts, no track", function(nodes, edges, removed)
+				local at = shared(nodes, edges)
+				local n2, e2 = {}, {}
+				for _, n in ipairs(nodes) do if at[n.entity] then n2[#n2 + 1] = n end end
+				for _, e in ipairs(edges) do if e.type == SEGMENT_STREET then e2[#e2 + 1] = e end end
+				return n2, e2, removed
+			end },
+			{ "only the track, the street left whole", function(nodes, edges)
+				local e2 = {}
+				for _, e in ipairs(edges) do if e.type ~= SEGMENT_STREET then e2[#e2 + 1] = e end end
+				return nodes, e2, {}
+			end },
+			{ "the track ends at the crossing (first half only)", function(nodes, edges, removed)
+				local at = shared(nodes, edges)
+				local e2, done = {}, false
+				for _, e in ipairs(edges) do
+					if e.type == SEGMENT_STREET then
+						e2[#e2 + 1] = e
+					elseif not done then
+						e2[#e2 + 1] = e
+						if at[e.comp.node1] then done = true end
+					end
+				end
+				local used, n2 = {}, {}
+				for _, e in ipairs(e2) do used[e.comp.node0], used[e.comp.node1] = true, true end
+				for _, n in ipairs(nodes) do if used[n.entity] then n2[#n2 + 1] = n end end
+				return n2, e2, removed
+			end },
+			{ "the street parts as plain edges (no lanes record, no owner)", function(nodes, edges, removed)
+				for _, e in ipairs(edges) do
+					if e.type == SEGMENT_STREET then
+						pcall(function() e.streetEdge = api.type.BaseEdgeStreet.new() end)
+						pcall(function() e.playerOwned = api.type.PlayerOwned.new() end)
+					end
+				end
+				return nodes, edges, removed
+			end },
+			{ "the track level over the crossing (tangents without rise there)", function(nodes, edges, removed)
+				local at = shared(nodes, edges)
+				for _, e in ipairs(edges) do
+					if e.type ~= SEGMENT_STREET then
+						if at[e.comp.node1] then local t = e.comp.tangent1; e.comp.tangent1 = vec3(t.x, t.y, 0) end
+						if at[e.comp.node0] then local t = e.comp.tangent0; e.comp.tangent0 = vec3(t.x, t.y, 0) end
+					end
+				end
+				return nodes, edges, removed
+			end },
+			{ "the track's tangents half as long at the crossing", function(nodes, edges, removed)
+				local at = shared(nodes, edges)
+				for _, e in ipairs(edges) do
+					if e.type ~= SEGMENT_STREET and (at[e.comp.node0] or at[e.comp.node1]) then
+						local a, b = e.comp.tangent0, e.comp.tangent1
+						e.comp.tangent0, e.comp.tangent1 = vec3(a.x / 2, a.y / 2, a.z / 2), vec3(b.x / 2, b.y / 2, b.z / 2)
+					end
+				end
+				return nodes, edges, removed
+			end },
+		}
+		local contexts = {
+			{ "", nil },
+			{ " | context: player only", function(context)
+				local plainContext = api.type.Context.new()
+				plainContext.player = context.player
+				return plainContext
+			end },
+			{ " | context: cleanupStreetGraph", function(context)
+				pcall(function() context.cleanupStreetGraph = true end)
+				return context
+			end },
+			{ " | context: no terrain alignment check", function(context)
+				pcall(function() context.checkTerrainAlignment = false end)
+				return context
+			end },
+		}
+		local function verdict(tweak, inContext)
+			local ok, proposal, context = pcall(makeProposal, plan, true, tweak)
+			if not ok then return "not laid out: " .. tostring(proposal) end
+			if inContext ~= nil then context = inContext(context) end
+			local checked, data = pcall(proposals.makeProposalData, proposal, context)
+			if not checked or data == nil then return "check failed: " .. tostring(data) end
+			local messages = {}
+			pcall(function()
+				for _, m in ipairs(data.errorState.messages or {}) do messages[#messages + 1] = tostring(m) end
+			end)
+			return #messages == 0 and "accepted" or table.concat(messages, "; ")
+		end
+		for _, trial in ipairs(trials) do
+			say("trial: " .. trial[1] .. ": " .. verdict(trial[2], nil))
+		end
+		for k = 2, #contexts do
+			say("trial: as the mod lays it" .. contexts[k][1] .. ": " .. verdict(nil, contexts[k][2]))
+		end
 	end
 
 	local shownLength   -- set with the units, further down
@@ -2885,7 +3002,14 @@ local function make()
 				if moved <= CLICK_MAX_PX and not S.leading and debugOn() and os.clock() - (S.dumpAt or 0) > 0.3 then
 					S.dumpAt = os.clock()
 					local pos = cursor()
-					if pos ~= nil and pickPoint(pos) == nil then dumpAround(pos.x, pos.y, 60) end
+					if pos ~= nil and pickPoint(pos) == nil then
+						dumpAround(pos.x, pos.y, 60)
+						-- and, with a crossing in the path that the game refuses, the trials on it
+						if S.info ~= nil and #S.info.messages > 0 then
+							local ok, err = pcall(crossingTrials)
+							if not ok then warn("trials failed: " .. tostring(err)) end
+						end
+					end
 				end
 				-- A right click is this tool's, whatever it did: left to the game, it closes the tool.
 				-- A drag with the right button stays the game's.

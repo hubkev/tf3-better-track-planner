@@ -1476,6 +1476,15 @@ do
 	view = parts(frame()).ProposalViewer
 	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
 	frame()
+	-- with the debug log on, a right click in the open puts the refused crossing to the game in several ways
+	world.logSetting = 2
+	world.checked = 0
+	local t0 = os.clock()
+	while os.clock() - t0 < 0.35 do end
+	world.cursor = { x = 300, y = 9700, z = 100 }
+	exports.lead(false)
+	mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
+	check(world.checked >= 9, "trials: each way of laying the crossing is put to the game's check (" .. world.checked .. ")")
 	list = exports.faults()
 	check(#list == 1 and string.find(list[1].text, "gives no reason", 1, true) ~= nil, "crossing with room: the refusal is passed on as it is (" .. (list[1] and list[1].text or "none") .. ")")
 	world.edges[97], world.nodes[140], world.nodes[141] = nil, nil, nil
