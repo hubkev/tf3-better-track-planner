@@ -128,16 +128,20 @@ return function(B)
 		-- Two buttons of SPAN_BUTTON marker radii, side by side in one level row.
 		local r = markerRadius()
 		local half, shift = r * SPAN_BUTTON * 0.95, r * SPAN_BUTTON * 1.05
+		local leading = leadIndex() ~= nil
 		for _, sl in ipairs(plan.slopes or {}) do
+			local span = sl.span
 			-- Not for the section that still follows the cursor.
-			if sl.span ~= nil and S.points[sl.span + 1] ~= nil and not S.points[sl.span + 1].lead then
-				if S.points[sl.span].lock then
-					out[LOCK .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, half, half, r * 0.9, 0)
+			if span ~= nil and S.points[span + 1] ~= nil and not S.points[span + 1].lead then
+				-- While the path leads to the cursor, the buttons stay where they stood before it did.
+				local at = leading and S.anchors ~= nil and S.anchors[span] or sl
+				if S.points[span].lock then
+					out[LOCK .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, half, half, r * 0.9, 0)
 				else
 					local wide = 2 * shift + half
-					out[SPAN .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, wide, half, r * 0.9, -2 * shift)
-					out[SHAPE .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, wide, half, r * 0.9, 0)
-					out[LOCK .. sl.span] = F.besidePath(sl.x, sl.y, sl.z, sl.ny, -sl.nx, wide, half, r * 0.9, 2 * shift)
+					out[SPAN .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, wide, half, r * 0.9, -2 * shift)
+					out[SHAPE .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, wide, half, r * 0.9, 0)
+					out[LOCK .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, wide, half, r * 0.9, 2 * shift)
 				end
 			end
 		end

@@ -1859,6 +1859,17 @@ do
 	local without = #parts(frame()).EdgeRenderable.edges
 	check(with > without + 20, "guides: they are drawn while drawing (" .. with .. " against " .. without .. ")")
 	exports.setGuides(true)
+	-- the buttons of the section before stay where they are while the path to the cursor bends it
+	do
+		world.cursor = { x = 600, y = 12120, z = 100 }; frame()
+		local before = exports.spanControls().lock1
+		local bent = exports.plan().slopes[1]
+		world.cursor = { x = 350, y = 12300, z = 100 }; frame()
+		local after = exports.spanControls().lock1
+		local now = exports.plan().slopes[1]
+		check(math.abs(now.x - bent.x) + math.abs(now.y - bent.y) > 0.5, "buttons: (the path to the cursor bends the section before it)")
+		check(near(before.x, after.x, 1e-6) and near(before.y, after.y, 1e-6), "buttons: those of a set section stand still while drawing")
+	end
 	-- an arc: 60 degrees round the left arc of 60 km/h
 	local r = speeds[60]
 	local ax, ay = 300 + r * math.sin(math.rad(60)), 12000 + r * (1 - math.cos(math.rad(60)))

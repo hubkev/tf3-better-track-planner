@@ -21,15 +21,22 @@ return function(B)
 		return (S.params[KEY_GUIDES] or 1) == 1
 	end
 
-	-- Notes the way the path arrives at the last waypoint, as it is set: the guides start from that.
+	-- Notes how the path is before it leads to the cursor.
+	-- The way it arrives at the last waypoint, as it is set: the guides start from that.
 	-- Called while nothing leads to the cursor, so the cursor has no say in it.
 	F.noteDirection = function()
 		local count = realCount()
 		local tail = S.points[count]
 		if tail == nil or leadIndex() ~= nil then return end
 		tail.inDir = nil
+		-- Also where the buttons of the sections stand: they keep these places while the path to the
+		-- cursor bends the sections, so they can be reached.
+		S.anchors = {}
 		if count < 2 then return end
 		local plan = currentPlan()
+		for _, sl in ipairs(plan and plan.slopes or {}) do
+			if sl.span ~= nil then S.anchors[sl.span] = { x = sl.x, y = sl.y, z = sl.z, nx = sl.nx, ny = sl.ny } end
+		end
 		for _, node in ipairs(plan and plan.nodes or {}) do
 			if node.waypoint == count then tail.inDir = { dx = node.dx, dy = node.dy } end
 		end
