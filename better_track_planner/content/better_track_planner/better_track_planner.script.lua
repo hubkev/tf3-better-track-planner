@@ -769,6 +769,38 @@ local function make()
 			end
 			local types = api.type.enum.BaseEdgeType
 			local seen = {}
+			-- A node of a street or track that a crossing can be laid at: only two edges meet there,
+			-- both of the kind of `edge` and with nothing standing on them, and they run straight
+			-- through. (The game stops on a crossing at a corner.)
+			local ends = {}
+			local function endNode(id, edge)
+				if ends[id] == nil then
+					local info = false
+					local node = component(id, "BASE_NODE")
+					local segments = api.engine.system.streetSystem.getNodeSegments(id)
+					if node ~= nil and segments ~= nil and #segments == 2 then
+						local arms, plain = {}, true
+						for k = 1, 2 do
+							local e = component(segments[k], "BASE_EDGE")
+							if e == nil or isTrack(e) ~= isTrack(edge) or e.type ~= types.NORMAL or #(e.objects or {}) > 0 then
+								plain = false
+							else
+								-- the direction in which the edge leaves the node
+								local t = e.node0 == id and e.tangent0 or e.tangent1
+								local sign = e.node0 == id and 1 or -1
+								local length = math.sqrt(t.x * t.x + t.y * t.y)
+								arms[k] = { x = sign * t.x / length, y = sign * t.y / length }
+							end
+						end
+						info = {
+							id = id, x = node.position.x, y = node.position.y, z = node.position.z,
+							through = plain and arms[1].x * arms[2].x + arms[1].y * arms[2].y < -0.985,
+						}
+					end
+					ends[id] = info
+				end
+				return ends[id] or nil
+			end
 			local lastX, lastY
 			for _, q in ipairs(polyline) do
 				if lastX == nil or math.abs(q.x - lastX) + math.abs(q.y - lastY) > 30 then
@@ -784,6 +816,8 @@ local function make()
 								if p0 ~= nil then
 									curves[#curves + 1] = {
 										p0 = p0, t0 = t0, p1 = p1, t1 = t1, id = id,
+										n0 = kind == "ground" and endNode(edge.node0, edge) or nil,
+										n1 = kind == "ground" and endNode(edge.node1, edge) or nil,
 										what = (isTrack(edge) and "track" or "street")
 											.. (edge.type == types.TUNNEL and " tunnel" or (edge.type == types.BRIDGE and " bridge" or "")),
 									}
@@ -1255,7 +1289,7 @@ local function make()
 		local player = api.engine.util.getPlayer()
 
 		-- The docks of the two ends, by node of the plan.
-		local docks = {}
+		local docks, shared = {}, {}
 		local splits, splitOrder, pieces = {}, {}, 0
 		for i, node in ipairs(plan.nodes) do
 			local point = node.waypoint and isEnd(node.waypoint) and S.points[node.waypoint]
@@ -1273,8 +1307,11 @@ local function make()
 					pieces = pieces + 1
 				end
 			end
+			-- A crossing at a node that is there already: the path runs through that node.
+			if node.crossing ~= nil and node.crossing.node ~= nil then
+				shared[i] = node.crossing.node
 			-- A level crossing: the street is laid again in two parts that meet at this node.
-			if node.crossing ~= nil then
+			elseif node.crossing ~= nil then
 				local id = node.crossing.edge
 				local list = splits[id]
 				if list == nil then
@@ -1295,6 +1332,8 @@ local function make()
 		for i, node in ipairs(plan.nodes) do
 			if docks[i] ~= nil and docks[i].kind == "node" then
 				nodeIds[i] = docks[i].node
+			elseif shared[i] ~= nil then
+				nodeIds[i] = shared[i]
 			else
 				local entry = api.type.NodeAndEntity.new()
 				entry.entity = nextNode

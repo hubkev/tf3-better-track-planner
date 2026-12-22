@@ -57,7 +57,9 @@ From the Mod Hub in the game, or by hand:
   it, at the track's height. Where both ends of a section are beside the same run of track, on
   the same side, the right button has a third choice: the section follows that track.
 - Yellow ring on a street or a track: the section on the ground is joined to it there, as a
-  level crossing with a street, as a crossing of tracks with a track. Not where a stop, sign or
+  level crossing with a street, as a crossing of tracks with a track. Within 4 m of a node of
+  the street or track the path runs through that node, if only two edges meet there and run
+  straight through; a corner or a junction takes no crossing. Not where a stop, sign or
   signal stands on it, not on a bridge, and not at an angle flatter than about 15 degrees: make
   the section a bridge or a tunnel there.
 - Hold the cursor on a button to read what it does.

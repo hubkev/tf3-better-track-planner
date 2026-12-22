@@ -13,6 +13,7 @@ M.MIN_SPAN = 1.0        -- waypoints closer than this are one waypoint
 M.TRANSITION = 40       -- length over which the slope changes at the ends of a ramp, metres
 M.CROSSING_ROOM = 12    -- least length of path on both sides of a level crossing, metres
 M.CROSSING_GAP = 4      -- least length of path between two crossings: the tracks of a line lie 5 m apart
+M.NODE_SHARE = 4        -- a crossing closer than this to a node of the street or track is laid at that node, as the game does
 M.CROSSING_SIN = 0.26   -- flatter than about 15 degrees is no crossing: the game takes 12 degrees for running side by side
 
 local function len2(x, y)
@@ -269,7 +270,7 @@ end
 -- a * (radius + b) ^ c in a curve, and no more than the limits of the track and of its bridge or tunnel.
 -- opts.levelCrossings: where the path crosses a street outside the sections (opts.curves(polyline,
 -- "ground") gives the streets), it gets a node of its own on the street, at the street's height:
--- node.crossing = { edge (the id of the curve), u }. plan.levelCrossings lists them.
+-- node.crossing = { edge (the id of the curve), u, node (the id of the existing node it is at, or nil) }. plan.levelCrossings lists them.
 -- A waypoint with `straight` makes the span after it a straight line (see directions); plan.kinks
 -- lists the waypoints where that cannot be done.
 -- heightAt(x, y) is the ground height; without it every edge outside a section is on the ground.
@@ -395,7 +396,7 @@ function M.plan(points, opts, heightAt)
 	-- Level crossings: the streets that the path crosses on the ground, outside the sections. Each is
 	-- { t, s, x, y, z (on the street), edge, u, sin }, by span. One too close to a waypoint, to another
 	-- crossing or to an end of its street gets no node: there is no room for the pieces.
-	local onStreet, levelAll = {}, {}
+	local onStreet, levelAll, sharedNodes = {}, {}, {}
 	if opts.levelCrossings and opts.curves ~= nil then
 		local lines, whole = {}, {}
 		for i = 1, n - 1 do
@@ -425,12 +426,26 @@ function M.plan(points, opts, heightAt)
 				local streetLength = M.edgeLength(curve.p0, curve.t0, curve.p1, curve.t1)
 				local before = list[#list]
 				if c.sin >= M.CROSSING_SIN and s - knots[i] >= M.CROSSING_ROOM and knots[i + 1] - s >= M.CROSSING_ROOM
-					and (before == nil or s - before.s >= M.CROSSING_GAP)
-					and c.u * streetLength >= M.CROSSING_ROOM / 2 and (1 - c.u) * streetLength >= M.CROSSING_ROOM / 2 then
-					local q = M.edgeAt(curve.p0, curve.t0, curve.p1, curve.t1, c.u)
-					local entry = { t = c.t, s = s, x = q.x, y = q.y, z = q.z, edge = c.id, u = c.u, sin = c.sin, what = c.what }
-					list[#list + 1] = entry
-					levelAll[#levelAll + 1] = entry
+					and (before == nil or s - before.s >= M.CROSSING_GAP) then
+					-- Close to an end of the street or track, the crossing is at the node that is there
+					-- already, as the game's own tool lays it, if the node can take it (curve.n0, n1:
+					-- { id, x, y, z, through }). Elsewhere the street or track gets a new node.
+					local d0, d1 = c.u * streetLength, (1 - c.u) * streetLength
+					local q, at
+					if math.min(d0, d1) < M.NODE_SHARE then
+						local nd = d0 <= d1 and curve.n0 or curve.n1
+						if nd ~= nil and nd.through and not sharedNodes[nd.id] then
+							q, at = nd, nd.id
+							sharedNodes[nd.id] = true
+						end
+					else
+						q = M.edgeAt(curve.p0, curve.t0, curve.p1, curve.t1, c.u)
+					end
+					if q ~= nil then
+						local entry = { t = c.t, s = s, x = q.x, y = q.y, z = q.z, edge = c.id, u = c.u, node = at, sin = c.sin, what = c.what }
+						list[#list + 1] = entry
+						levelAll[#levelAll + 1] = entry
+					end
 				end
 			end
 			onStreet[i] = list
@@ -561,7 +576,7 @@ function M.plan(points, opts, heightAt)
 				local c = cuts[part + 1]
 				local q = plan.nodes[node]
 				q.x, q.y, q.z = c.x, c.y, c.z
-				q.crossing = { edge = c.edge, u = c.u }
+				q.crossing = { edge = c.edge, u = c.u, node = c.node }
 			end
 			local a, b = plan.nodes[last], plan.nodes[node]
 			local edge = { n0 = last, n1 = node, length = b.s - a.s, span = pts[i].index, kind = "ground", maxSlope = 0 }

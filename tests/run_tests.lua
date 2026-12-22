@@ -226,7 +226,16 @@ rawset(_G, "api", {
 			for k, v in pairs(e) do copy[k] = v end
 			return copy
 		end,
-		system = { streetSystem = { getNodeSegments = function() return {} end, getNodeTrackSegments = function(node)
+		system = { streetSystem = { getNodeSegments = function(node)
+			local out = {}
+			if world.joints then
+				for id, e in pairs(world.edges) do
+					if e.node0 == node or e.node1 == node then out[#out + 1] = id end
+				end
+				table.sort(out)
+			end
+			return out
+		end, getNodeTrackSegments = function(node)
 			local out = {}
 			for id, e in pairs(world.edges) do
 				if e.node0 == node or e.node1 == node then out[#out + 1] = id end
@@ -1132,6 +1141,49 @@ do
 	-- too flat an angle is no crossing: the game takes that for running side by side
 	byKey.tpp_clear.onChangeFn(1); click(270, 4920); click(330, 5080)
 	check(string.find(tip(), "Level crossings", 1, true) == nil, "level crossing: not at a flat angle (" .. tip() .. ")")
+	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
+	-- A crossing at a node that is there already: the street is two edges that meet at (300, 5000).
+	-- The path passes a metre beside the node and is laid through it; the street stays as it is.
+	world.joints = true
+	world.nodes[91] = { position = { x = 300, y = 5000, z = 102 } }
+	world.nodes[94] = { position = { x = 300, y = 5100, z = 102 } }
+	world.edges[70].tangent0, world.edges[70].tangent1 = { x = 0, y = 100, z = 0 }, { x = 0, y = 100, z = 0 }
+	world.edges[72] = { roadType = 0, type = 0, town = true, node0 = 91, node1 = 94, objects = {}, tangent0 = { x = 0, y = 100, z = 0 }, tangent1 = { x = 0, y = 100, z = 0 } }
+	byKey.tpp_clear.onChangeFn(1); click(0, 5001); click(600, 5001)
+	check(string.find(tip(), "Level crossings: 1", 1, true) ~= nil, "crossing at a node: found once, though both edges are met there (" .. tip() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	local sp9 = world.sent[#world.sent].cmd.proposal.streetProposal
+	local arms9, onNode = 0, true
+	for _, e in ipairs(sp9.edgesToAdd) do
+		for _, side in ipairs({ { e.comp.node0, e.comp.position0 }, { e.comp.node1, e.comp.position1 } }) do
+			if side[1] == 91 then
+				arms9 = arms9 + 1
+				onNode = onNode and e.type == 1 and near(side[2].x, 300, 1e-6) and near(side[2].y, 5000, 1e-6) and near(side[2].z, 102, 1e-6)
+			end
+		end
+	end
+	check(arms9 == 2 and onNode, "crossing at a node: two track edges end at the node, at its place and height (" .. arms9 .. ")")
+	check(sp9.edgesToRemove == nil and #sp9.nodesToAdd == #sp9.edgesToAdd, "crossing at a node: the street is not touched and gets no new node (" .. #sp9.nodesToAdd .. " nodes, " .. #sp9.edgesToAdd .. " edges)")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- 20 m from the node the street gets a node of its own as before
+	byKey.tpp_clear.onChangeFn(1); click(0, 5020); click(600, 5020)
+	byKey.tpp_build.onChangeFn(1)
+	local sp10 = world.sent[#world.sent].cmd.proposal.streetProposal
+	check(#(sp10.edgesToRemove or {}) == 1 and sp10.edgesToRemove[1] == 72, "crossing away from the node: that edge of the street is laid again in two parts")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- a corner of the street takes no crossing, and neither does a junction
+	world.edges[72].tangent0 = { x = 100, y = 0, z = 0 }
+	byKey.tpp_clear.onChangeFn(1); click(0, 5001); click(600, 5001)
+	check(string.find(tip(), "Level crossings", 1, true) == nil, "crossing at a node: not at a corner (" .. tip() .. ")")
+	world.edges[72].tangent0 = { x = 0, y = 100, z = 0 }
+	world.nodes[95] = { position = { x = 400, y = 5000, z = 102 } }
+	world.edges[73] = { roadType = 0, type = 0, town = true, node0 = 91, node1 = 95, objects = {}, tangent0 = { x = 100, y = 0, z = 0 }, tangent1 = { x = 100, y = 0, z = 0 } }
+	byKey.tpp_clear.onChangeFn(1); click(200, 4900); click(380, 5090)
+	check(string.find(tip(), "Level crossings", 1, true) == nil, "crossing at a node: not at a junction (" .. tip() .. ")")
+	world.edges[72], world.edges[73], world.nodes[94], world.nodes[95] = nil, nil, nil, nil
+	world.joints = nil
+	world.nodes[91] = { position = { x = 300, y = 5100, z = 102 } }
+	world.edges[70].tangent0, world.edges[70].tangent1 = { x = 0, y = 200, z = 0 }, { x = 0, y = 200, z = 0 }
 	byKey.tpp_clear.onChangeFn(1); click(0, 5000); click(600, 5000)
 	-- as a bridge the section goes over the street instead
 	choose(1, "bridge")
