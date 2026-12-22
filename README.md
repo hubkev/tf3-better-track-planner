@@ -60,9 +60,11 @@ From the Mod Hub in the game, or by hand:
   speeds below it, each with its speed. The next waypoint snaps to the guide it is close to; the
   nearer a guide is to the cursor, the stronger it shows. A section set on an arc is that arc and is
   locked, so it keeps its radius.
-- **Lock a section**: the padlock beside a section keeps it exactly as it is. Its two waypoints stay
-  where they are and the path runs through them as before, whatever you change elsewhere. A click
-  on the padlock takes the lock off.
+- **Lock a section**: the padlock beside a section keeps it as it is, whatever you change elsewhere:
+  the path runs through its two waypoints as before. The section itself can still be changed. Make
+  it a bridge, a tunnel or straight, move or remove its waypoints, put one in: it follows and stays
+  locked, and the change ends at the sections next to it. The padlock at the last waypoint locks
+  all sections at once, or takes all locks off.
 - Zoomed in, a waypoint also snaps beside a street, where a track along its edge lies.
 - A waypoint set beside the same run of track or street as the one before it makes the section
   between them follow it at once. Choose curve or straight at the section to change that.

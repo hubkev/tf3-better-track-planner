@@ -24,7 +24,6 @@ return function(B)
 	local cameraBasis, board, shownSpeed, heightText = B.cameraBasis, B.board, B.shownSpeed, B.heightText
 	local overlay = B.overlay
 	local hasSection, lockOf, setLock = B.hasSection, B.lockOf, B.setLock
-	local function lockedNote() return tr("Locked: take the lock off the section to change this.") end
 
 	-- The control the cursor is on, and the waypoint it is on. A waypoint nearer to the cursor than the
 	-- control goes first: seen from far away they lie close together.
@@ -72,7 +71,7 @@ return function(B)
 			return tr("Click: choose the shape of this section.")
 		elseif lockOf(control) ~= nil then
 			if S.points[lockOf(control)].lock then return tr("Click: take the lock off this section.") end
-			return tr("Click: lock this section. It stays as it is, whatever else you change.")
+			return tr("Click: lock this section. It stays as it is unless you change it itself.")
 		elseif control == "handle" then
 			return tr("Drag up or down: height of this waypoint.")
 		elseif control == "reset" then
@@ -83,6 +82,9 @@ return function(B)
 			return tr("Click: build the whole path.")
 		elseif control == "cancel" then
 			return tr("Click: discard the path.")
+		elseif control == "lockAll" then
+			if B.allLocked() then return tr("Click: take the locks off all sections.") end
+			return tr("Click: lock all sections. Each stays as it is unless you change it itself.")
 		elseif control == "continue" then
 			return tr("Click: go on drawing from the last waypoint.")
 		end
@@ -250,6 +252,11 @@ return function(B)
 			clearPath()
 			return
 		end
+		if control == "lockAll" then
+			B.lockAll()
+			redraw()
+			return
+		end
 		-- The menu of a section: a click on a choice takes it, a click on a button of a section opens
 		-- that button's menu, and any other click only closes the open menu.
 		local choice = pickOf(control)
@@ -298,27 +305,17 @@ return function(B)
 			redraw()
 			return
 		end
-		if index ~= nil and F.held(index) then
-			-- A waypoint at a locked section is only chosen: it does not move.
-			S.selected, S.status = index, lockedNote()
-			redraw()
-			return
-		end
 		if index ~= nil then
 			local p = S.points[index]
 			S.drag = { mode = "move", ox = (p.ex or p.x) - pos.x, oy = (p.ey or p.y) - pos.y }
 		else
 			local on = pickCurve(pos)
 			local point, onGuide
-			if on ~= nil and on.after < #S.points and S.points[on.after].lock then
-				S.status = lockedNote()
-				redraw()
-				return
-			end
 			if on ~= nil and on.after < #S.points then
 				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
 				local a, b = S.points[on.after], S.points[on.after + 1]
-				point = { x = on.x, y = on.y, seg = a.seg, straight = a.straight, follow = a.follow }
+				-- Put into a locked section, it makes two locked sections of it.
+				point = { x = on.x, y = on.y, seg = a.seg, straight = a.straight, follow = a.follow, lock = a.lock }
 				if on.z ~= nil and (a.z ~= nil or b.z ~= nil) then setHeight(point, on.z, GROUND_CATCH) end
 				table.insert(S.points, on.after + 1, point)
 				index = on.after + 1
@@ -363,6 +360,8 @@ return function(B)
 			if point.follow then point.snap, point.side = nil, sideAt(point.x, point.y, true) end
 			if point.side ~= nil then point.z = nil end
 			S.drag = { mode = "move", ox = point.x - pos.x, oy = point.y - pos.y }
+			-- Put into a locked section, it holds the path as it is when the mouse lets it go.
+			if F.held(index) then S.drag.rehold = index end
 			-- A section set on an arc keeps its radius: it is locked as it is set.
 			if onGuide ~= nil and onGuide.kind == "arc" then
 				S.selected = index
@@ -386,8 +385,11 @@ return function(B)
 				if pos ~= nil then press(pos, e) end
 				return true
 			elseif e.type == T.Released then
+				-- A waypoint at a locked section that was moved holds the path as it now is.
+				local moved = S.drag ~= nil and S.drag.rehold or nil
 				S.dragging, S.drag = false, nil
 				bump()
+				if moved ~= nil then F.rehold(moved) end
 				return true
 			end
 		elseif e.button == 2 then
@@ -412,12 +414,7 @@ return function(B)
 					-- On a waypoint: it is taken out. In the open: drawing stops, the path stays as it is set.
 					local pos = cursor()
 					local index = pos ~= nil and pickPoint(pos) or nil
-					if index ~= nil and F.held(index) then
-						S.status = lockedNote()
-						S.lastRemove = os.clock()
-						redraw()
-						return true
-					elseif index ~= nil then
+					if index ~= nil then
 						if removePoint(index) then
 							S.lastRemove = os.clock()
 							return true
@@ -482,13 +479,24 @@ return function(B)
 				end
 				if z ~= nil then
 					z = math.floor(z / HEIGHT_GRID + 0.5) * HEIGHT_GRID
+					-- At a locked section the waypoint lets its height go while it is dragged.
+					if drag.rehold == nil then
+						F.release(S.selected, false)
+						drag.rehold = S.selected
+					end
 					if setHeight(p, z, GROUND_CATCH) then bump() end
 				end
-			elseif p ~= nil and not F.held(S.selected) then
+			elseif p ~= nil then
 				local pos = cursor()
 				if pos ~= nil then
 					local x, y = pos.x + drag.ox, pos.y + drag.oy
 					if math.abs(x - p.x) > 0.2 or math.abs(y - p.y) > 0.2 then
+						-- At a locked section the waypoint lets go of the path while it is dragged: the
+						-- sections at it follow, the rest of the path stays.
+						if drag.rehold == nil then
+							F.release(S.selected, true)
+							drag.rehold = S.selected
+						end
 						p.x, p.y = x, y
 						p.snap, p.side = snapsAt(x, y)
 						if p.side ~= nil then p.z = nil end

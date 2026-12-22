@@ -274,7 +274,7 @@ return function(B)
 		if p == nil or p.ex == nil or not p.straight or p.follow then return x, y end
 		local toX, toY = x - p.ex, y - p.ey
 		local dx, dy
-		if p.hold ~= nil then
+		if p.hold ~= nil and p.hold.dx ~= nil then
 			dx, dy = p.hold.dx, p.hold.dy
 		elseif p.side ~= nil then
 			local sign = (toX * p.side.tx + toY * p.side.ty) >= 0 and 1 or -1
@@ -349,8 +349,11 @@ return function(B)
 			-- A waypoint at a locked section stays as it was when the section was locked: its height, the
 			-- way the path runs through it and how steep it is there. So the section between two such
 			-- waypoints is the same whatever happens to the rest of the path.
+			-- While the section itself is changed, a part of that is let go and taken anew (see F.rehold).
 			if p.hold ~= nil then
-				g.z, g.dir, g.slope, g.auto = p.hold.z, { x = p.hold.dx, y = p.hold.dy }, p.hold.slope, false
+				if p.hold.dx ~= nil then g.dir = { x = p.hold.dx, y = p.hold.dy } end
+				if p.hold.z ~= nil then g.z, g.auto = p.hold.z, false end
+				if p.hold.slope ~= nil then g.slope = p.hold.slope end
 			end
 			-- The path to the cursor on an arc of the guides: it leaves the last waypoint the way the
 			-- path arrived there, as the arc does.

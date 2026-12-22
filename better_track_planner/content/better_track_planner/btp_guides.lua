@@ -50,7 +50,7 @@ return function(B)
 		if p == nil or p.ex == nil then return nil end
 		local toX, toY = cx - p.ex, cy - p.ey
 		local dx, dy
-		if p.hold ~= nil then
+		if p.hold ~= nil and p.hold.dx ~= nil then
 			dx, dy = p.hold.dx, p.hold.dy
 		elseif p.side ~= nil then
 			local sign = (toX * p.side.tx + toY * p.side.ty) >= 0 and 1 or -1

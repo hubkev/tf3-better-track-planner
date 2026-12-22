@@ -1685,7 +1685,7 @@ do
 	check(exports.lock(1) == true and exports.lock(2) == false, "lock: a click locks the section")
 	check(shapeUpTo(2) == free, "lock: locking changes nothing")
 	c = exports.spanControls()
-	check(c.lock1 ~= nil and c.span1 == nil and c.shape1 == nil and c.span2 ~= nil and c.lock2 ~= nil, "lock: a locked section shows only its lock")
+	check(c.lock1 ~= nil and c.span1 ~= nil and c.shape1 ~= nil, "lock: a locked section keeps its buttons")
 	-- the next waypoint is dragged far away: the locked section is as before, the free one is not
 	local freeAll = shapeUpTo(3)
 	world.cursor = { x = 600, y = 11000, z = 100 }
@@ -1698,26 +1698,85 @@ do
 	choose(2, "bridge")
 	check(exports.section(2) == "bridge" and shapeUpTo(2) == free, "lock: and when the section after it becomes a bridge")
 	choose(2, "ground")
-	-- its waypoints do not move, do not go, and nothing goes into the section
-	world.cursor = { x = 300, y = 11100, z = 100 }
-	mouse(T.Pressed, 0)
-	world.cursor = { x = 300, y = 11300, z = 100 }; frame()
-	mouse(T.Released, 0); frame()
-	check(shapeUpTo(2) == free and string.find(hint(), "Locked:", 1, true) ~= nil, "lock: a waypoint of the section does not move, and the tooltip says why (" .. hint() .. ")")
-	check(exports.pointControls() == nil, "lock: such a waypoint has no buttons")
-	local t0 = os.clock()
-	while os.clock() - t0 < 0.07 do end
-	world.cursor = { x = 0, y = 11000, z = 100 }; frame()
-	mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
-	check(string.find(tip(), "4 waypoints", 1, true) ~= nil, "lock: a right click does not take it out")
-	local mid
-	for _, node in ipairs(exports.plan().nodes) do
-		if node.waypoint == 2 then break end
-		mid = node
+	-- The lock keeps a section from what happens elsewhere. The section itself can still be changed.
+	do
+		local function line(first, last)
+			local out, on = {}, false
+			for _, node in ipairs(exports.plan().nodes) do
+				if node.waypoint == first then on = true end
+				if on then out[#out + 1] = string.format("%.2f %.2f %.3f %.3f", node.x, node.y, node.dx, node.dy) end
+				if node.waypoint == last then break end
+			end
+			return table.concat(out, "|")
+		end
+		local function tightest(span)
+			local least
+			for _, edge in ipairs(exports.plan().edges) do
+				if edge.span == span and (least == nil or edge.radius < least) then least = edge.radius end
+			end
+			return least
+		end
+		-- its kind: the line stays, only the heights follow
+		local flat = line(1, 2)
+		choose(1, "bridge")
+		check(exports.section(1) == "bridge" and exports.lock(1) == true and line(1, 2) == flat, "lock: a locked section becomes a bridge on the same line")
+		choose(1, "ground")
+		check(exports.section(1) == "ground" and shapeUpTo(2) == free, "lock: and the ground again, as it was")
+		exports.lock(2, true); exports.lock(3, true)
+		-- a waypoint between two locked sections moves: they follow, the rest stays, the locks stay
+		local last = line(3, 4)
+		world.cursor = { x = 300, y = 11100, z = 100 }
+		mouse(T.Pressed, 0)
+		world.cursor = { x = 300, y = 11250, z = 100 }; frame()
+		mouse(T.Released, 0); frame()
+		local moved = exports.plan().nodes
+		local at2
+		for _, node in ipairs(moved) do if node.waypoint == 2 then at2 = node end end
+		check(near(at2.y, 11250, 0.01) and exports.lock(1) == true and exports.lock(2) == true, "lock: a waypoint of locked sections can be moved, and they stay locked")
+		check(line(3, 4) == last, "lock: the section beyond them stays as it is")
+		check(exports.pointControls() ~= nil and exports.pointControls().remove ~= nil, "lock: such a waypoint has its buttons")
+		-- a click on it without moving it changes nothing
+		local still = shapeUpTo(4)
+		world.cursor = { x = 300, y = 11250, z = 100 }
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(shapeUpTo(4) == still, "lock: a click on such a waypoint changes nothing")
+		-- its shape: straight between its two waypoints, and locked as that
+		choose(1, "straight")
+		check(select(2, exports.section(1)) == "straight" and exports.lock(1) == true and tightest(1) > 1e5, "lock: a locked section becomes straight (" .. tostring(tightest(1)) .. ")")
+		check(line(3, 4) == last, "lock: and the section two further on stays as it is")
+		choose(1, "curve")
+		-- a waypoint goes into a locked section: two locked sections
+		local inside = {}
+		for _, node in ipairs(exports.plan().nodes) do
+			if node.waypoint == 2 then break end
+			inside[#inside + 1] = node
+		end
+		local mid = inside[math.floor(#inside / 2) + 1]
+		world.cursor = aim(mid.x, mid.y, mid.z); frame()
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(string.find(tip(), "5 waypoints", 1, true) ~= nil and exports.lock(1) == true and exports.lock(2) == true, "lock: a waypoint put into a locked section makes two locked ones")
+		-- and a right click takes a waypoint of locked sections out
+		local t0 = os.clock()
+		while os.clock() - t0 < 0.07 do end
+		world.cursor = { x = mid.x, y = mid.y, z = 100 }; frame()
+		mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
+		check(string.find(tip(), "4 waypoints", 1, true) ~= nil and exports.lock(1) == true, "lock: a right click takes such a waypoint out")
+		-- all at once, with the lock at the end of the row at the last waypoint
+		exports.lock(1, false); exports.lock(2, false); exports.lock(3, false)
+		frame()
+		local row = exports.pathControls()
+		check(row.lockAll ~= nil and near(row.lockAll.z, row.build.z, 1e-6), "lock: one lock for all sections, in the row at the last waypoint")
+		world.cursor = aim(row.lockAll.x, row.lockAll.y, row.lockAll.z); frame()
+		check(string.find(hint(), "lock all sections", 1, true) ~= nil, "lock: it says what it does (" .. hint() .. ")")
+		local unlocked = shapeUpTo(4)
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(exports.lock(1) and exports.lock(2) and exports.lock(3) and shapeUpTo(4) == unlocked, "lock: a click locks them all, as they are")
+		world.cursor = aim(row.lockAll.x, row.lockAll.y, row.lockAll.z); frame()
+		check(string.find(hint(), "take the locks off all", 1, true) ~= nil, "lock: then it takes them all off (" .. hint() .. ")")
+		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+		check(not exports.lock(1) and not exports.lock(2) and not exports.lock(3), "lock: and does")
+		exports.lock(1, true)
 	end
-	world.cursor = aim(mid.x, mid.y, mid.z); frame()
-	mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
-	check(string.find(tip(), "4 waypoints", 1, true) ~= nil and shapeUpTo(2) == free, "lock: no waypoint goes into the section")
 	-- a menu lists what is in force first
 	do
 		choose(3, "straight"); choose(3, "tunnel")

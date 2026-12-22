@@ -93,11 +93,12 @@
         "... and %d more places": "... and %d more places",
         "Click: choose ground, bridge or tunnel for the section you draw next.": "Click: choose ground, bridge or tunnel for the section you draw next.",
         "Click: choose the shape of the section you draw next.": "Click: choose the shape of the section you draw next.",
-        "Click: lock this section. It stays as it is, whatever else you change.": "Click: lock this section. It stays as it is, whatever else you change.",
         "Click: take the lock off this section.": "Click: take the lock off this section.",
-        "Locked: take the lock off the section to change this.": "Locked: take the lock off the section to change this.",
         "Guides": "Guides",
-        "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows."
+        "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.",
+        "Click: lock this section. It stays as it is unless you change it itself.": "Click: lock this section. It stays as it is unless you change it itself.",
+        "Click: lock all sections. Each stays as it is unless you change it itself.": "Click: lock all sections. Each stays as it is unless you change it itself.",
+        "Click: take the locks off all sections.": "Click: take the locks off all sections."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -193,10 +194,11 @@
         "... and %d more places": "... und %d weitere Stellen",
         "Click: choose ground, bridge or tunnel for the section you draw next.": "Klick: Gelände, Brücke oder Tunnel für den Abschnitt wählen, den du als Nächstes zeichnest.",
         "Click: choose the shape of the section you draw next.": "Klick: Form des Abschnitts wählen, den du als Nächstes zeichnest.",
-        "Click: lock this section. It stays as it is, whatever else you change.": "Klick: diesen Abschnitt sperren. Er bleibt, wie er ist, egal was du sonst änderst.",
         "Click: take the lock off this section.": "Klick: Sperre dieses Abschnitts aufheben.",
-        "Locked: take the lock off the section to change this.": "Gesperrt: Hebe die Sperre des Abschnitts auf, um das zu ändern.",
         "Guides": "Hilfslinien",
-        "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "Beim Zeichnen: Linien und Bögen ab dem letzten Wegpunkt, an denen der nächste einrastet. An den Bögen steht die Geschwindigkeit, die ihre Kurve erlaubt."
+        "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "Beim Zeichnen: Linien und Bögen ab dem letzten Wegpunkt, an denen der nächste einrastet. An den Bögen steht die Geschwindigkeit, die ihre Kurve erlaubt.",
+        "Click: lock this section. It stays as it is unless you change it itself.": "Klick: diesen Abschnitt sperren. Er bleibt, wie er ist, solange du ihn nicht selbst änderst.",
+        "Click: lock all sections. Each stays as it is unless you change it itself.": "Klick: alle Abschnitte sperren. Jeder bleibt, wie er ist, solange du ihn nicht selbst änderst.",
+        "Click: take the locks off all sections.": "Klick: Sperren aller Abschnitte aufheben."
     }
 }
