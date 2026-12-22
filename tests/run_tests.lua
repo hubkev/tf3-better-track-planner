@@ -1162,6 +1162,21 @@ do
 	end
 	check(meet ~= nil and arms == 4 and #(sp7.edgesToRemove or {}) == 1, "track crossing: four track edges meet at one node, the old track is laid again in two parts (" .. arms .. ")")
 	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	-- Only a track is laid again in parts: the graph is not tidied. But where the game refuses the
+	-- path so and takes it tidied, it is built tidied.
+	check(world.sent[#world.sent].cmd.context.cleanupStreetGraph == nil, "track crossing: the graph is left alone")
+	world.cursor = { x = 300, y = 4700, z = 100 }
+	frame()
+	world.verdict = function(_, context)
+		return { costs = 5, errorState = { messages = context.cleanupStreetGraph and {} or { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } }
+	end
+	parts(frame()).ProposalViewer.onCreateProposalData({ costs = 1, errorState = { messages = { "Construction Not Possible" } }, collisionInfo = { collisionEntities = {} } })
+	frame()
+	check(string.find(hint(), "Cannot be built", 1, true) == nil, "track crossing: refused as it is and accepted tidied counts as accepted (" .. hint() .. ")")
+	byKey.tpp_build.onChangeFn(1)
+	check(world.sent[#world.sent].cmd.context.cleanupStreetGraph == true, "track crossing: and is then built tidied")
+	world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+	world.verdict = nil
 	-- a line of two tracks, 5 m apart: a crossing with each of them
 	world.nodes[92] = { position = { x = 305, y = 4900, z = 102 } }
 	world.nodes[93] = { position = { x = 305, y = 5100, z = 102 } }

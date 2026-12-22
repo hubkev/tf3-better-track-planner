@@ -1401,7 +1401,7 @@ local function make()
 
 	-- The whole path as one proposal: its edges and nodes, and for an end docked onto a track the
 	-- two halves that replace that track.
-	local function makeProposal(plan, preview, tweak)
+	local function makeProposal(plan, preview, tweak, tidy)
 		local templateName, template = trackTemplate()
 		local kinds = api.type.enum.BaseEdgeType
 		local bridgeIndex = structureId(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge")
@@ -1641,13 +1641,15 @@ local function make()
 		-- graph. Without that the game refuses a level crossing at a flat angle near an end of its
 		-- piece of street ("Construction Not Possible", "Too Much Incline"): found by putting the
 		-- same proposal to the game's check with and without it.
-		if splitsStreet then pcall(function() context.cleanupStreetGraph = true end) end
+		-- Where only tracks are laid again in parts, the graph is left alone, unless the game was
+		-- seen to refuse the path so and to take it tidied (`tidy`, see takeProposalData).
+		if splitsStreet or (tidy and #removed > 0) then pcall(function() context.cleanupStreetGraph = true end) end
 		pcall(function() context.checkTerrainAlignment = true end)
 		pcall(function() context.gatherBuildings = true end)
 		pcall(function() context.gatherFields = true end)
 		-- Bridge pillars that would stand in something are moved aside by the game.
 		pcall(function() context.extendProposalRedoPillars = true end)
-		return proposal, context, templateName, splitsStreet
+		return proposal, context, templateName, #removed > 0, splitsStreet
 	end
 
 	local function gameMessages(data)
@@ -1672,7 +1674,7 @@ local function make()
 		end
 		local count = #plan.edges
 		local ok, err = pcall(function()
-			local proposal, context, templateName = makeProposal(plan)
+			local proposal, context, templateName = makeProposal(plan, false, nil, S.preview ~= nil and S.previewVersion == S.version and S.preview.tidy == true)
 			say(string.format("build: %d edges, %d new nodes, %.0f m, max slope %.2f %%, bridge %.0f m, tunnel %.0f m, template %s",
 				#proposal.streetProposal.edgesToAdd, #proposal.streetProposal.nodesToAdd, plan.length, plan.maxSlope * 100,
 				plan.bridgeLength, plan.tunnelLength, templateName))
@@ -1717,10 +1719,10 @@ local function make()
 		S.preview, S.info, S.infoKey = nil, nil, nil
 		local plan = currentPlan()
 		if plan ~= nil and #plan.edges > 0 then
-			local ok, proposal, _, _, splitsStreet = pcall(makeProposal, plan, true)
+			local ok, proposal, _, _, splits, splitsStreet = pcall(makeProposal, plan, true)
 			if ok then
 				S.previewSerial = S.previewSerial + 1
-				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial, splitsStreet = splitsStreet }
+				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial, splits = splits, splitsStreet = splitsStreet }
 			else
 				S.info = { messages = { tostring(proposal) }, entities = {} }
 			end
@@ -1767,11 +1769,26 @@ local function make()
 		-- The game's preview judges the path without the build's own settings. Where a street is laid
 		-- again in parts those matter (see makeProposal), so there the path is put to the game's check
 		-- as it will be built, and that verdict counts. The game's drawing of the preview may stay red.
-		if #info.messages > 0 and S.preview ~= nil and S.preview.id == id and S.preview.splitsStreet then
+		-- Where only tracks are laid again in parts (a crossing of tracks, a dock), the graph is not
+		-- tidied by default. If the game refuses the path so, it is asked again with the graph tidied,
+		-- and if it takes it then, the path is built that way.
+		if #info.messages > 0 and S.preview ~= nil and S.preview.id == id and S.preview.splits then
+			local preview = S.preview
 			pcall(function()
 				local proposals = api.engine.util.proposal
-				local proposal, context = makeProposal(currentPlan(), true)
-				local own = readProposalData(id, proposals.makeProposalData(proposal, context))
+				local function ask(tidy)
+					local proposal, context = makeProposal(currentPlan(), true, nil, tidy)
+					return readProposalData(id, proposals.makeProposalData(proposal, context))
+				end
+				local own = ask(false)
+				if #own.messages > 0 and not preview.splitsStreet then
+					local tidied = ask(true)
+					if #tidied.messages == 0 then
+						own = tidied
+						preview.tidy = true
+					end
+					say("tracks laid again in parts: refused as it is, with the graph tidied: " .. (#tidied.messages == 0 and "accepted" or table.concat(tidied.messages, "; ")))
+				end
 				if table.concat(own.messages, ";") ~= table.concat(info.messages, ";") then
 					say("preview says: " .. table.concat(info.messages, "; ") .. " | as it will be built: " .. (#own.messages == 0 and "accepted" or table.concat(own.messages, "; ")))
 				end
