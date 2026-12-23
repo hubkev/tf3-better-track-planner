@@ -86,6 +86,7 @@ return function(B)
 
 	local EDGE_LENGTH = 40      -- target length of one track edge, metres
 	local SNAP_MIN = 8          -- smallest reach of docking, metres; it grows with the camera height
+	local NODE_PULL = 0.4       -- a track node docks from this share of the docking reach farther than a point on a track
 	local SPLIT_MIN = 6         -- a dock on a track keeps this distance to the ends of that track, metres
 	local HINT_MAX = 40         -- most dock hints drawn at once
 	local STREET_GAP = 1.0      -- between the edge of a street and the bed of a track beside it, metres
@@ -335,27 +336,33 @@ return function(B)
 		return exits
 	end
 
-	-- Where a path can join the tracks near (x, y): the nearest track node within radius, else the
-	-- nearest point of a track without signals. { kind = "node", node } or { kind = "edge", edge, u },
-	-- both with x, y, z and the exits (see exitsOfNode). nil when no track is in reach.
+	-- Where a path can join the tracks near (x, y): a track node within radius, or a point of a track
+	-- without stops on it. { kind = "node", node } or { kind = "edge", edge, u }, both with x, y, z and
+	-- the exits (see exitsOfNode). nil when no track is in reach.
+	-- A node goes before a point on a track, which has to be split, unless the track is clearly
+	-- nearer: beside a switch the cursor on the next track docks to that track, not to the switch.
+	-- Of two nodes close together the open end of a track goes first, where a track goes on from:
+	-- at the end of a station's track that is the one a line out of the station starts at.
 	local function dockAt(x, y, radius)
 		local ok, found = pcall(function()
 			local octree = api.engine.util.octree
-			local best, bestD
+			local pull = radius * NODE_PULL
+			local node, nodeD, nodeScore
 			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_NODE) or {}) do
 				local comp = component(id, "BASE_NODE")
 				if comp ~= nil then
 					local p = comp.position
 					local d = math.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y))
-					if d <= radius and (bestD == nil or d < bestD) then
+					if d <= radius then
 						local exits = exitsOfNode(id)
-						if #exits > 0 then
-							best, bestD = { kind = "node", node = id, x = p.x, y = p.y, z = p.z, exits = exits }, d
+						local score = d - (#exits == 1 and pull or 0)
+						if #exits > 0 and (nodeScore == nil or score < nodeScore) then
+							node, nodeD, nodeScore = { kind = "node", node = id, x = p.x, y = p.y, z = p.z, exits = exits }, d, score
 						end
 					end
 				end
 			end
-			if best ~= nil then return best end
+			local best, bestD
 			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
 				local edge = component(id, "BASE_EDGE")
 				-- A track with a stop or a waypoint on it is not split. Signals go with their part.
@@ -378,6 +385,7 @@ return function(B)
 					end
 				end
 			end
+			if node ~= nil and (best == nil or nodeD <= bestD + pull) then return node end
 			return best
 		end)
 		if ok then return found end

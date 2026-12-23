@@ -2054,6 +2054,55 @@ do
 	world.eye = eye
 end
 
+-- Docking: beside a switch the next track, and of two nodes close together the open end.
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.eye = { x = 3000, y = 15800, z = 600 }
+	local function track(id, a, b)
+		world.edges[id] = { roadType = 1, type = 0, node0 = a, node1 = b, objects = {},
+			tangent0 = { x = world.nodes[b].position.x - world.nodes[a].position.x, y = 0, z = 0 },
+			tangent1 = { x = world.nodes[b].position.x - world.nodes[a].position.x, y = 0, z = 0 } }
+	end
+	-- one track with a node in its middle (the switch), and a second track 5 m beside it without one there
+	world.nodes[400] = { position = { x = 2900, y = 16000, z = 100 } }
+	world.nodes[401] = { position = { x = 3000, y = 16000, z = 100 } }
+	world.nodes[402] = { position = { x = 3100, y = 16000, z = 100 } }
+	world.nodes[403] = { position = { x = 2900, y = 16005, z = 100 } }
+	world.nodes[404] = { position = { x = 3100, y = 16005, z = 100 } }
+	track(390, 400, 401); track(391, 401, 402); track(392, 403, 404)
+	exports.lead(false)
+	click(3000, 16005)
+	check(string.find(details(frame()), "Waypoint 1: docked", 1, true) ~= nil, "dock: on the track beside a switch the waypoint docks")
+	click(3050, 16200)
+	local first = exports.plan().nodes[1]
+	check(near(first.y, 16005, 0.01) and near(first.x, 3000, 0.01), "dock: to that track, not to the switch 5 m away (" .. first.x .. ", " .. first.y .. ")")
+	byKey.tpp_clear.onChangeFn(1)
+	click(3001, 16001)
+	click(3050, 15800)
+	first = exports.plan().nodes[1]
+	check(near(first.y, 16000, 0.01) and near(first.x, 3000, 0.01), "dock: near the switch on its own track, to the switch")
+	byKey.tpp_clear.onChangeFn(1)
+	-- the end of a station's track: a node and, 4 m on, the open end
+	world.nodes[410] = { position = { x = 2900, y = 16100, z = 100 } }
+	world.nodes[411] = { position = { x = 3000, y = 16100, z = 100 } }
+	world.nodes[412] = { position = { x = 3004, y = 16100, z = 100 } }
+	track(395, 410, 411); track(396, 411, 412)
+	click(3001.5, 16100.5)
+	click(3100, 16150)
+	first = exports.plan().nodes[1]
+	check(near(first.x, 3004, 0.01), "dock: of two nodes close together, to the open end (" .. first.x .. ")")
+	byKey.tpp_clear.onChangeFn(1)
+	click(2998, 16100.5)
+	click(3000, 16300)
+	first = exports.plan().nodes[1]
+	check(near(first.x, 3000, 0.01), "dock: clearly nearer to the other node, to that one (" .. first.x .. ")")
+	byKey.tpp_clear.onChangeFn(1)
+	for _, id in ipairs({ 390, 391, 392, 395, 396 }) do world.edges[id] = nil end
+	for id = 400, 412 do world.nodes[id] = nil end
+	world.eye = eye
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
