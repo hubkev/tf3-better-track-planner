@@ -189,31 +189,78 @@ end
 function M.crossings(polyline, curves)
 	local out = {}
 	local STEPS = 12
-	for _, c in ipairs(curves or {}) do
-		local prev = M.edgeAt(c.p0, c.t0, c.p1, c.t1, 0)
-		for k = 1, STEPS do
-			local cur = M.edgeAt(c.p0, c.t0, c.p1, c.t1, k / STEPS)
-			local cx, cy = cur.x - prev.x, cur.y - prev.y
-			for i = 1, #polyline - 1 do
-				local a, b = polyline[i], polyline[i + 1]
-				local px, py = b.x - a.x, b.y - a.y
-				local det = px * cy - py * cx
-				if math.abs(det) > 1e-9 then
-					local wx, wy = prev.x - a.x, prev.y - a.y
-					local tp = (wx * cy - wy * cx) / det
-					local tc = (wx * py - wy * px) / det
-					if tp >= 0 and tp <= 1 and tc >= 0 and tc <= 1 then
-						out[#out + 1] = {
-							x = a.x + px * tp, y = a.y + py * tp, s = a.s + (b.s - a.s) * tp,
-							z = prev.z + (cur.z - prev.z) * tc,
-							sin = math.abs(det) / (len2(px, py) * len2(cx, cy)),
-							id = c.id, what = c.what, curve = c, u = (k - 1 + tc) / STEPS,
-							t = a.t ~= nil and b.t ~= nil and a.t + (b.t - a.t) * tp or nil,
-						}
+	if curves == nil or #curves == 0 or #polyline < 2 then return out end
+	-- The pieces of the polyline by the cells of a grid they lie in: a curve is held against the
+	-- pieces near it, not against all of them. In a town a path has hundreds of curves around it.
+	local CELL = 48
+	local grid = {}
+	for i = 1, #polyline - 1 do
+		local a, b = polyline[i], polyline[i + 1]
+		local x0, x1 = math.floor(math.min(a.x, b.x) / CELL), math.floor(math.max(a.x, b.x) / CELL)
+		local y0, y1 = math.floor(math.min(a.y, b.y) / CELL), math.floor(math.max(a.y, b.y) / CELL)
+		for cx = x0, x1 do
+			for cy = y0, y1 do
+				local key = cx * 4194304 + cy
+				local cell = grid[key]
+				if cell == nil then
+					cell = {}
+					grid[key] = cell
+				end
+				cell[#cell + 1] = i
+			end
+		end
+	end
+	local stamp = {}
+	for n, c in ipairs(curves) do
+		-- The curve as STEPS straight pieces, and the box they lie in: worked out once for a curve.
+		local samples = c.samples
+		if samples == nil then
+			samples = {}
+			local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+			for k = 0, STEPS do
+				local q = M.edgeAt(c.p0, c.t0, c.p1, c.t1, k / STEPS)
+				samples[k + 1] = q
+				if q.x < x0 then x0 = q.x end
+				if q.x > x1 then x1 = q.x end
+				if q.y < y0 then y0 = q.y end
+				if q.y > y1 then y1 = q.y end
+			end
+			c.samples, c.box = samples, { x0, y0, x1, y1 }
+		end
+		local box = c.box
+		for gx = math.floor(box[1] / CELL), math.floor(box[3] / CELL) do
+			for gy = math.floor(box[2] / CELL), math.floor(box[4] / CELL) do
+				local cell = grid[gx * 4194304 + gy]
+				if cell ~= nil then
+					for m = 1, #cell do
+						local i = cell[m]
+						if stamp[i] ~= n then
+							stamp[i] = n
+							local a, b = polyline[i], polyline[i + 1]
+							local px, py = b.x - a.x, b.y - a.y
+							for k = 1, STEPS do
+								local prev, cur = samples[k], samples[k + 1]
+								local cx, cy = cur.x - prev.x, cur.y - prev.y
+								local det = px * cy - py * cx
+								if math.abs(det) > 1e-9 then
+									local wx, wy = prev.x - a.x, prev.y - a.y
+									local tp = (wx * cy - wy * cx) / det
+									local tc = (wx * py - wy * px) / det
+									if tp >= 0 and tp <= 1 and tc >= 0 and tc <= 1 then
+										out[#out + 1] = {
+											x = a.x + px * tp, y = a.y + py * tp, s = a.s + (b.s - a.s) * tp,
+											z = prev.z + (cur.z - prev.z) * tc,
+											sin = math.abs(det) / (len2(px, py) * len2(cx, cy)),
+											id = c.id, what = c.what, curve = c, u = (k - 1 + tc) / STEPS,
+											t = a.t ~= nil and b.t ~= nil and a.t + (b.t - a.t) * tp or nil,
+										}
+									end
+								end
+							end
+						end
 					end
 				end
 			end
-			prev = cur
 		end
 	end
 	table.sort(out, function(a, b) return a.s < b.s end)

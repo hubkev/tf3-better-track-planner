@@ -288,15 +288,32 @@ return function(B)
 	-- key that says all that makes them (what, where, how large) and are taken again for as long as
 	-- the camera looks the same way. `build(list)` puts the lines into list when they are not kept.
 	local kept, keeping, keptFor = {}, {}, nil
+	local whites = {}   -- white at each strength, made once
 	local function keep(bag, key, build)
 		local list = kept[key]
 		if list == nil then
 			list = {}
 			build(list)
+			S.perf.made = (S.perf.made or 0) + #list
+		else
+			S.perf.taken = (S.perf.taken or 0) + #list
 		end
 		keeping[key] = list
 		local n = #bag
 		for i = 1, #list do bag[n + i] = list[i] end
+	end
+	-- The same for one line: a piece of the path, a dash of a guide.
+	local function keepLine(bag, piece, colName, col, width)
+		local key = string.format("l|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%s|%.3f", piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1, colName, width)
+		local viz = kept[key]
+		if viz == nil then
+			viz = lineEdge(piece, col, width) or false
+			S.perf.made = (S.perf.made or 0) + 1
+		else
+			S.perf.taken = (S.perf.taken or 0) + 1
+		end
+		keeping[key] = viz
+		if viz then bag[#bag + 1] = viz end
 	end
 	-- At the start of a drawing: what the last one kept is at hand, unless the camera has turned or zoomed.
 	local function keepStart()
@@ -545,6 +562,7 @@ return function(B)
 			return r == 0 and "0" or string.format("%+d", r)
 		end
 		local bag = {}
+		local began = os.clock()
 		local plan = currentPlan()
 		local limit = slopeLimit()
 		local radius = markerRadius()
@@ -559,8 +577,8 @@ return function(B)
 			for i, piece in ipairs(plan.pieces) do
 				if not (piece.kind == "tunnel" and i % 2 == 0) then
 					local width = piece.kind == "bridge" and line * 2 or line
-					local viz = lineEdge(piece, color(geo.slopeClass(piece.slope, limit)), width)
-					if viz ~= nil then bag[#bag + 1] = viz end
+					local class = geo.slopeClass(piece.slope, limit)
+					keepLine(bag, piece, class, color(class), width)
 				end
 			end
 			for _, c in ipairs(plan.crossings or {}) do
@@ -673,8 +691,14 @@ return function(B)
 			for _, g in ipairs(guides) do
 				local hit = S.guideHit ~= nil and S.guideHit.kind == g.kind and S.guideHit.angle == g.angle
 					and S.guideHit.radius == g.radius and S.guideHit.side == g.side
-				local alpha = hit and 0.95 or math.max(0.34, 0.75 * (1 - g.off / fade))
-				local col = api.type.Vec4f.new(1, 1, 1, alpha)
+				-- in steps, so the dashes of a guide stay the same lines while the cursor moves a little
+				local alpha = hit and 0.95 or math.floor(math.max(0.34, 0.75 * (1 - g.off / fade)) * 12 + 0.5) / 12
+				local tone = string.format("w%.3f", alpha)
+				local col = whites[tone]
+				if col == nil then
+					col = api.type.Vec4f.new(1, 1, 1, alpha)
+					whites[tone] = col
+				end
 				local width = hit and base * 0.75 or base * 0.5
 				local length = g.kind == "arc" and g.radius * g.sweep or g.length
 				local function at(s)
@@ -688,8 +712,7 @@ return function(B)
 					local e = math.min(s + dash, length)
 					local x0, y0 = at(s)
 					local x1, y1 = at(e)
-					local viz = lineEdge({ x0 = x0, y0 = y0, z0 = terrainZ(x0, y0), x1 = x1, y1 = y1, z1 = terrainZ(x1, y1) }, col, width)
-					if viz ~= nil then bag[#bag + 1] = viz end
+					keepLine(bag, { x0 = x0, y0 = y0, z0 = terrainZ(x0, y0), x1 = x1, y1 = y1, z1 = terrainZ(x1, y1) }, tone, col, width)
 					s = e + dash * 0.8
 				end
 				-- An arc carries the speed its curve allows, near the cursor or at its far end: plain writing
@@ -726,6 +749,8 @@ return function(B)
 			end
 		end
 		-- The signs first, so the buttons lie over them where they still meet. Signs keep clear of the buttons.
+		B.perfDone("draw path", began)
+		began = os.clock()
 		local taken = {}
 		local buttons = {}
 		-- Each section has its button beside the path: the picture says what the section is.
@@ -767,9 +792,12 @@ return function(B)
 		if pathControls ~= nil and pathControls.continue ~= nil then
 			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end
+		B.perfDone("draw buttons", began)
+		began = os.clock()
 		placeSigns(bag, heights, taken)
 		placeBlocks(bag, blocks, taken)
 		placeSigns(bag, details, taken)
+		B.perfDone("draw signs", began)
 		-- The speeds of the guides last, and only where nothing else is.
 		for _, sg in ipairs(guideLabels) do
 			local width = signWidth(sg.text, sg.unit, sg.size)

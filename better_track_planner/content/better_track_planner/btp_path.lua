@@ -546,6 +546,8 @@ return function(B)
 			end)
 			pcall(function() if bridgeId >= 0 then speed.bridge = api.res.bridgeTypeRep.get(bridgeId).speedLimit end end)
 			pcall(function() if tunnelId >= 0 then speed.tunnel = api.res.tunnelTypeRep.get(tunnelId).speedLimit end end)
+			B.perfDone("plan settle", began)
+			local geoBegan = os.clock()
 			local ok, plan = pcall(geo.plan, geoPoints(), {
 				edgeLength = EDGE_LENGTH, maxSlope = slopeLimit(),
 				sections = marked, clearBridge = CLEAR_BRIDGE, clearTunnel = CLEAR_TUNNEL,
@@ -554,6 +556,7 @@ return function(B)
 				tunnelFrom = tunnelId >= 0 and TUNNEL_FROM or math.huge,
 				speed = speed.max ~= nil and speed or nil,
 			}, terrainZ)
+			B.perfDone("plan geometry", geoBegan)
 			if not ok then
 				warn("plan failed: " .. tostring(plan))
 				plan = nil

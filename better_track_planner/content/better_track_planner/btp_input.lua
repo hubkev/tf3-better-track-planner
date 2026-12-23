@@ -384,6 +384,7 @@ return function(B)
 		bump()
 	end
 
+	local moveDragged   -- defined with the step, below
 	local function onMouse(e)
 		local T = api.gui.mouse.Event.Type
 		if e.type == T.Moved or e.type == T.Wheel then return false end
@@ -449,7 +450,7 @@ return function(B)
 	end
 
 	-- The waypoint in the hand goes where the cursor is.
-	local function moveDragged()
+	moveDragged = function()
 		local p, drag = S.points[S.selected], S.drag
 		local pos = cursor()
 		if p == nil or drag == nil or drag.mode ~= "move" or pos == nil then return end
@@ -510,19 +511,22 @@ return function(B)
 		local span = now - p.logAt
 		p.logAt = now
 		if debugOn() and #S.points > 0 and p.frames > 0 then
-			local function part(name)
-				local n = p.count[name] or 0
-				if n == 0 then return name .. " -" end
-				return string.format("%s %.1f ms x%d", name, p.sum[name] / n * 1000, n)
+			local names = {}
+			for name in pairs(p.sum) do names[#names + 1] = name end
+			table.sort(names)
+			local parts = {}
+			for k, name in ipairs(names) do
+				parts[k] = string.format("%s %.1f ms x%d", name, p.sum[name] / p.count[name] * 1000, p.count[name])
 			end
 			local plan = S.plan
 			local own = (p.sum.plan or 0) + (p.sum.proposal or 0) + (p.sum.drawing or 0) + (p.sum.check or 0)
 			say(string.format(
-				"perf: %d waypoints, %d track pieces, %d lines drawn | frames %.1f ms, worst %.0f ms | %s | %s | %s | %s | mod %.0f%% of the time | game after a preview +%.0f ms, previews %.2f s apart | held back %d",
-				realCount(), plan and #plan.edges or 0, p.lines or 0, p.gaps / p.frames * 1000, p.worst * 1000,
-				part("plan"), part("drawing"), part("proposal"), part("check"), own / span * 100,
+				"perf: %d waypoints, %d track pieces, %d lines drawn (%d made, %d taken again) | frames %.1f ms, worst %.0f ms | %s | mod %.0f%% of the time | game after a preview +%.0f ms, previews %.2f s apart | held back %d",
+				realCount(), plan and #plan.edges or 0, p.lines or 0, p.made or 0, p.taken or 0, p.gaps / p.frames * 1000, p.worst * 1000,
+				table.concat(parts, " | "), own / span * 100,
 				(p.previewCost or 0) * 1000, B.previewPace(), p.held or 0))
 		end
+		p.made, p.taken = 0, 0
 		p.sum, p.count, p.frames, p.gaps, p.worst, p.held = {}, {}, 0, 0, 0, 0
 	end
 
