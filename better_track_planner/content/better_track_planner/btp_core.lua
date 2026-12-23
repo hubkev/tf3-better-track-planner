@@ -149,6 +149,19 @@ return function(B)
 		S.draw = S.draw + 1
 	end
 
+	-- How long the mod's own work takes, for the log and for pacing that work on long paths.
+	-- perfDone("plan", t0) notes one run that began at os.clock() == t0. S.perf.last[name] is the time
+	-- of the last run in seconds; sum and count are per log line.
+	S.perf = { last = {}, sum = {}, count = {}, frames = 0, gaps = 0, worst = 0 }
+	local function perfDone(name, t0)
+		local p = S.perf
+		local took = os.clock() - t0
+		p.last[name] = took
+		p.sum[name] = (p.sum[name] or 0) + took
+		p.count[name] = (p.count[name] or 0) + 1
+		return took
+	end
+
 	local function bump()
 		S.version = S.version + 1
 		S.changedAt = os.clock()
@@ -192,11 +205,17 @@ return function(B)
 	end
 
 	-- Size of the waypoint markers and of the click target, in metres: larger when the camera is far away.
+	-- Asked for very often while a frame is worked on, and the camera does not move within a frame:
+	-- the game is asked once per frame (S.frame counts them, see the step).
 	local function markerRadius()
+		if S.frame ~= nil and S.radiusFrame == S.frame then return S.radius end
 		local ok, h = pcall(function() return api.gui.camera.getHeightAboveTerrain() end)
-		if not ok or type(h) ~= "number" then return 6 end
-		local r = h * 0.02
-		if r < 4 then r = 4 elseif r > 40 then r = 40 end
+		local r = 6
+		if ok and type(h) == "number" then
+			r = h * 0.02
+			if r < 4 then r = 4 elseif r > 40 then r = 40 end
+		end
+		S.radius, S.radiusFrame = r, S.frame
 		return r
 	end
 
@@ -517,6 +536,7 @@ return function(B)
 	B.KEY_GUIDES = KEY_GUIDES
 	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS
 	B.SLOPES, B.SLOPE_DEFAULT, B.BRIDGE_FROM, B.TUNNEL_FROM = SLOPES, SLOPE_DEFAULT, BRIDGE_FROM, TUNNEL_FROM
+	B.perfDone = perfDone
 	B.EDGE_LENGTH, B.HINT_MAX, B.STREET_GAP, B.CAMERA_PACE = EDGE_LENGTH, HINT_MAX, STREET_GAP, CAMERA_PACE
 	B.LEAD_START, B.SIDE_ZOOM, B.FOLLOW_STEP, B.HEIGHT_STEP = LEAD_START, SIDE_ZOOM, FOLLOW_STEP, HEIGHT_STEP
 	B.HEIGHT_GRID, B.GROUND_CATCH, B.CLEAR_BRIDGE, B.CLEAR_TUNNEL = HEIGHT_GRID, GROUND_CATCH, CLEAR_BRIDGE, CLEAR_TUNNEL

@@ -347,15 +347,28 @@ return function(B)
 	-- Hands the path to the game's own preview: it draws the tracks, bridges and tunnels as its track
 	-- tool does, and says what they cost and what is in the way. While a waypoint is dragged, at most
 	-- every PREVIEW_PACE seconds, because a long track takes the game a moment.
+	local PREVIEW_REST, PREVIEW_MOST = 5, 2
+	-- Seconds between two previews while the path follows the mouse. The game works on a preview in
+	-- the frames after it is handed over, the longer the longer the path; those frames are measured
+	-- (S.perf.previewCost), and the previews come so far apart that they take a fifth of the time at most.
+	local function previewPace()
+		return math.max(PREVIEW_PACE, math.min(PREVIEW_MOST, (S.perf.previewCost or 0) * PREVIEW_REST))
+	end
+	B.previewPace = previewPace
+
 	local function refreshPreview()
 		if S.previewVersion == S.version or S.busy then return end
 		local now = os.clock()
-		if (S.dragging or leadIndex() ~= nil) and now - S.previewAt < PREVIEW_PACE then return end
+		if (S.dragging or leadIndex() ~= nil) and now - S.previewAt < previewPace() then return end
 		S.previewVersion, S.previewAt = S.version, now
 		S.preview, S.info, S.infoKey = nil, nil, nil
 		local plan = currentPlan()
 		if plan ~= nil and #plan.edges > 0 then
+			local began = os.clock()
 			local ok, proposal, _, _, splits, splitsStreet = pcall(makeProposal, plan, true)
+			B.perfDone("proposal", began)
+			-- The game works on the preview in the frames that follow: the step measures those.
+			S.perf.previewSent = 3
 			if ok then
 				S.previewSerial = S.previewSerial + 1
 				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial, splits = splits, splitsStreet = splitsStreet }
@@ -410,6 +423,7 @@ return function(B)
 		-- and if it takes it then, the path is built that way.
 		if #info.messages > 0 and S.preview ~= nil and S.preview.id == id and S.preview.splits then
 			local preview = S.preview
+			local began = os.clock()
 			pcall(function()
 				local proposals = api.engine.util.proposal
 				local function ask(tidy)
@@ -431,6 +445,7 @@ return function(B)
 				if own.costs == nil then own.costs = info.costs end
 				info = own
 			end)
+			B.perfDone("check", began)
 		end
 		local key = id .. "|" .. tostring(info.costs) .. "|" .. table.concat(info.messages, ";") .. "|" .. #info.entities
 		if key ~= S.infoKey and S.preview ~= nil and S.preview.id == id then

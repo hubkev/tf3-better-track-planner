@@ -489,6 +489,7 @@ return function(B)
 
 	local function currentPlan()
 		if S.planVersion ~= S.version then
+			local began = os.clock()
 			settle()
 			-- With "no bridge" or "no tunnel" chosen, such parts stay on a dam or in a cutting.
 			local from = BRIDGE_FROM
@@ -555,6 +556,7 @@ return function(B)
 				end
 			end
 			S.plan, S.planVersion = plan, S.version
+			B.perfDone("plan", began)
 		end
 		return S.plan
 	end

@@ -247,6 +247,10 @@ local function make()
 		setShape = function(index, shape) B.setShape(index, shape) end,
 		-- Not for the game: the choices of the open menu, from the top.
 		menuOrder = function() return (B.menuChoices()) end,
+		-- Not for the game: how long the mod's work takes.
+		perf = function() return S.perf end,
+		-- Not for the game: with false, a path that follows the mouse is planned anew in every frame.
+		pace = function(on) S.unpaced = not on end,
 		-- Not for the game: the path as it is planned.
 		plan = function() return B.currentPlan() end,
 		-- Not for the game: where the choices of the open menu are, for the tests.

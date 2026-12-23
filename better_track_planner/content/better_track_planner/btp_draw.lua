@@ -38,9 +38,16 @@ return function(B)
 		speed = { 0.55, 0.85, 1.00, 1.00 },
 	}
 
+	-- One object for each colour, made once: a drawing uses each many hundred times.
+	local made = {}
 	local function color(name)
-		local c = COLORS[name]
-		return api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+		local col = made[name]
+		if col == nil then
+			local c = COLORS[name]
+			col = api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+			made[name] = col
+		end
+		return col
 	end
 
 	local function lineEdge(piece, col, width)
@@ -91,7 +98,9 @@ return function(B)
 	-- The camera for one drawing: where it is and along which line it looks, from the camera to the
 	-- spot it looks at. { ex, ey, ez, fx, fy (unit, on the map), sin, cos (of its pitch) }; nil where
 	-- the game does not tell both.
+	-- The game is asked once per frame (S.frame, see the step): the buttons alone ask many times.
 	local function cameraBasis()
+		if S.frame ~= nil and S.camFrame == S.frame then return S.camOfFrame end
 		local ok, cam = pcall(function()
 			local eye = api.gui.camera.getEye()
 			local data = api.gui.camera.getCameraData()
@@ -103,12 +112,13 @@ return function(B)
 			local flat = math.sqrt(dx * dx + dy * dy)
 			local dist = math.sqrt(flat * flat + dz * dz)
 			if dist < 1e-3 or dz <= 0 then return nil end
-			local cam = { ex = eye.x, ey = eye.y, ez = eye.z, fx = 0, fy = 1, sin = dz / dist, cos = flat / dist }
+			local cam = { ex = eye.x, ey = eye.y, ez = eye.z, fx = 0, fy = 1, sin = dz / dist, cos = flat / dist, dist = dist }
 			if flat > 1e-3 then cam.fx, cam.fy = dx / flat, dy / flat end
 			return cam
 		end)
-		if ok then return cam end
-		return nil
+		if not ok then cam = nil end
+		S.camOfFrame, S.camFrame = cam, S.frame
+		return cam
 	end
 
 	-- All boards of one drawing are parallel to the screen: they face along the camera's own line of
@@ -227,9 +237,12 @@ return function(B)
 		lock = { 0.62, 0.46, 0.05, BUTTON_ALPHA },
 		white = { 1.00, 1.00, 1.00, BUTTON_ALPHA },
 	}
+	local plates = {}
 	local function plateColor(name)
+		if plates[name] ~= nil then return plates[name] end
 		local c = PLATES[name] or PLATES.dark
-		return api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+		plates[name] = api.type.Vec4f.new(c[1], c[2], c[3], c[4])
+		return plates[name]
 	end
 
 	-- The unit of a sign is written smaller than its number, a little apart from it.
@@ -263,13 +276,41 @@ return function(B)
 	-- A sign with a number (digits, sign, point, %) and its unit: white writing on a plate. size is the
 	-- height of a digit in metres. The sign stands with the left edge of its text `left` metres to
 	-- the right of the place and its foot `up` metres above it.
+	-- A sign or a button is some hundred lines, and most of them are the same from one drawing to the
+	-- next: a path that follows the mouse changes at its end only. The lines of each are kept under a
+	-- key that says all that makes them (what, where, how large) and are taken again for as long as
+	-- the camera looks the same way. `build(list)` puts the lines into list when they are not kept.
+	local kept, keeping, keptFor = {}, {}, nil
+	local function keep(bag, key, build)
+		local list = kept[key]
+		if list == nil then
+			list = {}
+			build(list)
+		end
+		keeping[key] = list
+		local n = #bag
+		for i = 1, #list do bag[n + i] = list[i] end
+	end
+	-- At the start of a drawing: what the last one kept is at hand, unless the camera has turned or zoomed.
+	local function keepStart()
+		local cam = S.cam
+		local view = cam == nil and "none" or string.format("%.4f|%.4f|%.4f|%.3f", cam.fx, cam.fy, cam.sin, markerRadius())
+		if view ~= keptFor then kept, keptFor = {}, view end
+		keeping = {}
+	end
+	local function keepEnd()
+		kept = keeping
+	end
+
 	local function sign(bag, text, unit, x, y, z, size, plate, left, up)
-		local b = board(x, y, z)
-		local pad = size * 0.3
-		boardPlate(bag, b, left - pad, up - pad, left + signWidth(text, unit, size) + pad, up + size + pad, plateColor(plate))
-		local white = color("label")
-		writeText(bag, b, text, left, up, size, white)
-		if unit ~= nil then writeText(bag, b, unit, left + (glyphs.width(text) + UNIT_GAP) * size, up, size * UNIT_SIZE, white) end
+		keep(bag, string.format("s|%s|%s|%.2f|%.2f|%.2f|%.3f|%s|%.3f|%.3f", text, tostring(unit), x, y, z, size, tostring(plate), left, up), function(list)
+			local b = board(x, y, z)
+			local pad = size * 0.3
+			boardPlate(list, b, left - pad, up - pad, left + signWidth(text, unit, size) + pad, up + size + pad, plateColor(plate))
+			local white = color("label")
+			writeText(list, b, text, left, up, size, white)
+			if unit ~= nil then writeText(list, b, unit, left + (glyphs.width(text) + UNIT_GAP) * size, up, size * UNIT_SIZE, white) end
+		end)
 	end
 
 	-- Where a rectangle on the board at a place is on the screen, as angles from the middle of the
@@ -285,9 +326,60 @@ return function(B)
 		return { (cu + u0) / depth, (cu + u1) / depth, (cv + v0) / depth, (cv + v1) / depth }
 	end
 
+	-- Whether a place can be on the screen at all: in front of the camera and not far off to a side.
+	-- What stands elsewhere is not drawn: on a long path that is most of its signs and buttons. The
+	-- bounds are wide, for any screen; without the camera everything counts as seen.
+	local SEEN_SIDE, SEEN_UP, SEEN_FAR = 1.7, 1.1, 3
+	local function seen(x, y, z)
+		local cam = S.cam
+		if cam == nil then return true end
+		local dx, dy, dz = x - cam.ex, y - cam.ey, z - cam.ez
+		local depth = (dx * cam.fx + dy * cam.fy) * cam.cos - dz * cam.sin
+		-- Nor what is so far behind the spot the camera looks at that it would be a third as large there.
+		if depth < 1 or (cam.dist ~= nil and depth > cam.dist * SEEN_FAR) then return false end
+		local cu = dx * cam.fy - dy * cam.fx
+		local cv = (dx * cam.fx + dy * cam.fy) * cam.sin + dz * cam.cos
+		return math.abs(cu) < depth * SEEN_SIDE and math.abs(cv) < depth * SEEN_UP
+	end
+
+	-- What is taken on the screen: boxes (see screenBox), also kept by the cells of a grid they lie
+	-- in, so a new box is held against the few near it and not against all of them.
+	local CELL = 0.06
+	local function take(taken, box)
+		if box == nil then return end
+		taken[#taken + 1] = box
+		local cells = taken.cells
+		if cells == nil then
+			cells = {}
+			taken.cells = cells
+		end
+		for cx = math.floor(box[1] / CELL), math.floor(box[2] / CELL) do
+			for cy = math.floor(box[3] / CELL), math.floor(box[4] / CELL) do
+				local key = cx * 4096 + cy
+				local cell = cells[key]
+				if cell == nil then
+					cell = {}
+					cells[key] = cell
+				end
+				cell[#cell + 1] = box
+			end
+		end
+	end
 	local function overlaps(box, taken)
-		for _, t in ipairs(taken) do
-			if box[1] < t[2] and box[2] > t[1] and box[3] < t[4] and box[4] > t[3] then return true end
+		local cells = taken.cells
+		if cells == nil then return false end
+		-- A box far off the screen spans very many cells: it meets nothing that is drawn.
+		if box[2] - box[1] > 4 or box[4] - box[3] > 4 then return false end
+		for cx = math.floor(box[1] / CELL), math.floor(box[2] / CELL) do
+			for cy = math.floor(box[3] / CELL), math.floor(box[4] / CELL) do
+				local cell = cells[cx * 4096 + cy]
+				if cell ~= nil then
+					for i = 1, #cell do
+						local t = cell[i]
+						if box[1] < t[2] and box[2] > t[1] and box[3] < t[4] and box[4] > t[3] then return true end
+					end
+				end
+			end
 		end
 		return false
 	end
@@ -297,6 +389,7 @@ return function(B)
 	-- above its place, where it covers no button and no earlier sign: it moves up until it is free.
 	local function placeBlocks(bag, blocks, taken)
 		for _, bl in ipairs(blocks) do
+		 if seen(bl.x, bl.y, bl.z) then
 			local size = bl.size
 			local pad = size * 0.3
 			local width = 0
@@ -309,20 +402,25 @@ return function(B)
 					local box = screenBox(bl.x, bl.y, bl.z, left, bl.up - pad + k * rowHeight, left + width + 2 * pad, bl.up - pad + k * rowHeight + height)
 					if not overlaps(box, taken) or k == 5 then
 						if k == 5 then box = screenBox(bl.x, bl.y, bl.z, left, up, left + width + 2 * pad, up + height) else up = bl.up - pad + k * rowHeight end
-						taken[#taken + 1] = box
+						take(taken, box)
 						break
 					end
 				end
 			end
-			local b = board(bl.x, bl.y, bl.z)
-			local white = color("label")
-			for k, row in ipairs(bl.rows) do
-				local bottom = up + (#bl.rows - k) * rowHeight
-				boardPlate(bag, b, left, bottom, left + width + 2 * pad, bottom + rowHeight, plateColor(row.plate))
-				local start = -signWidth(row.text, row.unit, size) / 2
-				writeText(bag, b, row.text, start, bottom + pad, size, white)
-				if row.unit ~= nil then writeText(bag, b, row.unit, start + (glyphs.width(row.text) + UNIT_GAP) * size, bottom + pad, size * UNIT_SIZE, white) end
-			end
+			local words = {}
+			for k, row in ipairs(bl.rows) do words[k] = row.text .. "/" .. tostring(row.unit) .. "/" .. tostring(row.plate) end
+			keep(bag, string.format("b|%s|%.2f|%.2f|%.2f|%.3f|%.3f", table.concat(words, "|"), bl.x, bl.y, bl.z, size, up), function(list)
+				local b = board(bl.x, bl.y, bl.z)
+				local white = color("label")
+				for k, row in ipairs(bl.rows) do
+					local bottom = up + (#bl.rows - k) * rowHeight
+					boardPlate(list, b, left, bottom, left + width + 2 * pad, bottom + rowHeight, plateColor(row.plate))
+					local start = -signWidth(row.text, row.unit, size) / 2
+					writeText(list, b, row.text, start, bottom + pad, size, white)
+					if row.unit ~= nil then writeText(list, b, row.unit, start + (glyphs.width(row.text) + UNIT_GAP) * size, bottom + pad, size * UNIT_SIZE, white) end
+				end
+			end)
+		 end
 		end
 	end
 
@@ -341,53 +439,57 @@ return function(B)
 				for k = 0, (sg.optional and 1 or 5) do
 					local box = screenBox(sg.x, sg.y, sg.z, left - pad, sg.up + k * row - pad, left + width + pad, sg.up + k * row + sg.size + pad)
 					if not overlaps(box, taken) then
-						taken[#taken + 1] = box
+						take(taken, box)
 						up, show = sg.up + k * row, true
 						break
 					end
 				end
 				if not show and not sg.optional then
 					show = true
-					taken[#taken + 1] = screenBox(sg.x, sg.y, sg.z, left - pad, up - pad, left + width + pad, up + sg.size + pad)
+					take(taken, screenBox(sg.x, sg.y, sg.z, left - pad, up - pad, left + width + pad, up + sg.size + pad))
 				end
 			end
-			if show then sign(bag, sg.text, sg.unit, sg.x, sg.y, sg.z, sg.size, sg.plate, left, up) end
+			if show and seen(sg.x, sg.y, sg.z) then sign(bag, sg.text, sg.unit, sg.x, sg.y, sg.z, sg.size, sg.plate, left, up) end
 		end
 	end
 
 	-- A button: a square plate with its picture. Switched on, the plate has the button's colour and the
 	-- picture is white; otherwise the plate is dark, with picture and frame in the button's colour.
 	local function buttonEdges(bag, kind, at, on, radius, tint, taken, name)
-		local b = board(at.x, at.y, at.z)
+		if not seen(at.x, at.y, at.z) then return end
 		local half = radius * 0.95
-		if S.over == (name or kind) then
-			-- Under the cursor: a white rim around it. Four bars, not a plate: the button lets what is
-			-- behind it show through.
-			local rim, white = half + radius * 0.16, color("label")
-			boardPlate(bag, b, -rim, half, rim, rim, white)
-			boardPlate(bag, b, -rim, -rim, rim, -half, white)
-			boardPlate(bag, b, -rim, -half, -half, half, white)
-			boardPlate(bag, b, half, -half, rim, half, white)
-		end
-		local col = color(tint == "white" and "selected" or tint or kind)
-		boardPlate(bag, b, -half, -half, half, half, plateColor(on and (tint or kind) or "panel"))
-		if not on then
-			local frame = radius * 0.1
-			boardPlate(bag, b, -half, half - frame, half, half, col)
-			boardPlate(bag, b, -half, -half, half, -half + frame, col)
-			boardPlate(bag, b, -half, -half + frame, -half + frame, half - frame, col)
-			boardPlate(bag, b, half - frame, -half + frame, half, half - frame, col)
-		end
-		local ink = on and color(tint == "white" and "ink" or "label") or col
-		-- The picture is filled columns: see tp_glyphs.lua.
-		local icon = glyphs.icons[kind]
-		local k = half * 0.74
-		local seam = k * 0.006
-		for _, run in ipairs(icon.runs) do
-			boardPlate(bag, b, run[1] * k, run[2] * k, run[3] * k + seam, run[4] * k, ink)
-		end
+		local lit = S.over == (name or kind)
+		keep(bag, string.format("k|%s|%s|%s|%s|%.2f|%.2f|%.2f|%.3f", kind, tostring(on), tostring(tint), tostring(lit), at.x, at.y, at.z, radius), function(list)
+			local b = board(at.x, at.y, at.z)
+			if S.over == (name or kind) then
+				-- Under the cursor: a white rim around it. Four bars, not a plate: the button lets what is
+				-- behind it show through.
+				local rim, white = half + radius * 0.16, color("label")
+				boardPlate(list, b, -rim, half, rim, rim, white)
+				boardPlate(list, b, -rim, -rim, rim, -half, white)
+				boardPlate(list, b, -rim, -half, -half, half, white)
+				boardPlate(list, b, half, -half, rim, half, white)
+			end
+			local col = color(tint == "white" and "selected" or tint or kind)
+			boardPlate(list, b, -half, -half, half, half, plateColor(on and (tint or kind) or "panel"))
+			if not on then
+				local frame = radius * 0.1
+				boardPlate(list, b, -half, half - frame, half, half, col)
+				boardPlate(list, b, -half, -half, half, -half + frame, col)
+				boardPlate(list, b, -half, -half + frame, -half + frame, half - frame, col)
+				boardPlate(list, b, half - frame, -half + frame, half, half - frame, col)
+			end
+			local ink = on and color(tint == "white" and "ink" or "label") or col
+			-- The picture is filled columns: see tp_glyphs.lua.
+			local icon = glyphs.icons[kind]
+			local k = half * 0.74
+			local seam = k * 0.006
+			for _, run in ipairs(icon.runs) do
+				boardPlate(list, b, run[1] * k, run[2] * k, run[3] * k + seam, run[4] * k, ink)
+			end
+		end)
 		local box = screenBox(at.x, at.y, at.z, -half, -half, half, half)
-		if taken ~= nil and box ~= nil then taken[#taken + 1] = box end
+		if taken ~= nil and box ~= nil then take(taken, box) end
 	end
 
 	-- The units the game is set to. It has no question for that, but it writes speeds in them: 100 m/s
@@ -439,6 +541,8 @@ return function(B)
 		local plan = currentPlan()
 		local limit = slopeLimit()
 		local radius = markerRadius()
+		S.cam = cameraBasis()
+		keepStart()
 		local base = radius * 0.2
 		S.cam = cameraBasis()
 		local heights, blocks, details = {}, {}, {}
@@ -546,7 +650,10 @@ return function(B)
 					rows[#rows + 1] = { text = tostring(value), unit = unit, plate = "speed" }
 				end
 				rows[#rows + 1] = { text = string.format("%.1f%%", sl.slope * 100), plate = geo.slopeClass(sl.slope, limit) }
-				blocks[#blocks + 1] = { rows = rows, x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85, up = radius * 0.8 }
+				-- A section too short on the screen for its sign has none: closer in it has.
+				if sl.length >= radius * B.SIGN_ROOM then
+					blocks[#blocks + 1] = { rows = rows, x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85, up = radius * 0.8 }
+				end
 			end
 		end
 		-- The guides, while the path leads to the cursor: dashed lines and arcs from the last waypoint.
@@ -662,7 +769,7 @@ return function(B)
 			local left, up = -width / 2, radius * 0.5
 			local box = screenBox(sg.x, sg.y, sg.z, left, up, left + width, up + sg.size)
 			if box ~= nil and not overlaps(box, taken) then
-				taken[#taken + 1] = box
+				take(taken, box)
 				local b = board(sg.x, sg.y, sg.z)
 				writeText(bag, b, sg.text, left, up, sg.size, sg.col)
 				writeText(bag, b, sg.unit, left + (glyphs.width(sg.text) + UNIT_GAP) * sg.size, up, sg.size * UNIT_SIZE, sg.col)
@@ -685,6 +792,7 @@ return function(B)
 				writeText(bag, b, layout.labels[k], layout.half * 1.45, v - layout.text * 0.36, layout.text, color("label"))
 			end
 		end
+		keepEnd()
 		return bag
 	end
 

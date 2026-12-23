@@ -86,6 +86,8 @@ return function(B)
 	-- "shape1" right of it: whether the section is a curve or straight. They stand off the line, so a
 	-- click on the line there still puts a waypoint in.
 	-- "lock1" right of them: whether the section is locked.
+	local BUTTON_ROOM, SIGN_ROOM = 6, 4   -- a section this many marker radii long has room for its buttons, for its sign
+	B.SIGN_ROOM = SIGN_ROOM
 	local SPAN, SHAPE, LOCK = "span", "shape", "lock"
 	local SPAN_BUTTON = 0.9   -- size of the buttons of a section, in marker radii
 	local function numbered(control, prefix)
@@ -163,8 +165,9 @@ return function(B)
 		local leading = leadIndex() ~= nil
 		for _, sl in ipairs(plan.slopes or {}) do
 			local span = sl.span
-			-- Not for the section that still follows the cursor.
-			if span ~= nil and S.points[span + 1] ~= nil and not S.points[span + 1].lead then
+			-- Not for the section that still follows the cursor. And not for a section too short on the
+			-- screen for its three buttons: closer in it has them.
+			if span ~= nil and S.points[span + 1] ~= nil and not S.points[span + 1].lead and sl.length >= r * BUTTON_ROOM then
 				-- While the path leads to the cursor, the buttons stay where they stood before it did.
 				local at = leading and S.anchors ~= nil and S.anchors[span] or sl
 				local wide = 2 * shift + half

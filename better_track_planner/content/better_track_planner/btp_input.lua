@@ -24,6 +24,11 @@ return function(B)
 	local cameraBasis, board, shownSpeed, heightText = B.cameraBasis, B.board, B.shownSpeed, B.heightText
 	local overlay = B.overlay
 	local hasSection, lockOf, setLock = B.hasSection, B.lockOf, B.setLock
+	local debugOn, say = B.debugOn, B.say
+	local PACE_REST = 2       -- after planning and drawing a path that follows the mouse, the mod rests this many times as long
+	local PACE_MOST = 0.25    -- but no longer than this, seconds
+	local PACE_FREE = 0.012   -- and not at all if the rest would be shorter than this: less than a frame
+	local PERF_EVERY = 3      -- seconds between two lines of the log on how long things take
 
 	-- The control the cursor is on, and the waypoint it is on. A waypoint nearer to the cursor than the
 	-- control goes first: seen from far away they lie close together.
@@ -386,9 +391,12 @@ return function(B)
 			if e.type == T.Pressed then
 				local pos = cursor()
 				if pos ~= nil then press(pos, e) end
+				S.perf.drawnAt = nil
 				return true
 			elseif e.type == T.Released then
 				-- A waypoint at a locked section that was moved holds the path as it now is.
+				-- Where the mouse lets go is where the waypoint is, also when the last move was held back.
+				pcall(moveDragged)
 				local moved = S.drag ~= nil and S.drag.rehold or nil
 				S.dragging, S.drag = false, nil
 				bump()
@@ -440,7 +448,107 @@ return function(B)
 		return false
 	end
 
+	-- The waypoint in the hand goes where the cursor is.
+	local function moveDragged()
+		local p, drag = S.points[S.selected], S.drag
+		local pos = cursor()
+		if p == nil or drag == nil or drag.mode ~= "move" or pos == nil then return end
+		local x, y = pos.x + drag.ox, pos.y + drag.oy
+		if math.abs(x - p.x) > 0.2 or math.abs(y - p.y) > 0.2 then
+			-- At a locked section the waypoint lets go of the path while it is dragged: the
+			-- sections at it follow, the rest of the path stays.
+			if drag.rehold == nil then
+				F.release(S.selected, true)
+				drag.rehold = S.selected
+			end
+			p.x, p.y = x, y
+			p.snap, p.side = snapsAt(x, y)
+			if p.side ~= nil then p.z = nil end
+			bump()
+		end
+	end
+
+	-- A path that follows the mouse is planned and drawn anew with every move. On a long path that
+	-- takes long enough to be felt, so it then happens less often: after each time the mod rests for
+	-- twice as long as planning and drawing took, a quarter of a second at most. A short path is done
+	-- in less than a frame and follows every frame. True when it is time again.
+	local function paced(what)
+		local p = S.perf
+		local own = (p.last.plan or 0) + (p.last.drawing or 0)
+		if S.unpaced then return true end
+		local rest = math.min(PACE_MOST, own * PACE_REST)
+		local now = os.clock()
+		p.pacedAt = p.pacedAt or {}
+		if rest > PACE_FREE and now - (p.pacedAt[what] or 0) < own + rest then
+			p.held = (p.held or 0) + 1
+			return false
+		end
+		p.pacedAt[what] = now
+		return true
+	end
+
+	-- The same for the drawing: every change asks for it (the cursor on another button, a ring that
+	-- comes or goes), and each time all lines go to the game anew. A drawing that takes long is made
+	-- less often; a click is always drawn at once.
+	local function drawDue()
+		if S.unpaced then return true end
+		local p = S.perf
+		local took = p.last.drawing or 0
+		local rest = math.min(PACE_MOST, took * PACE_REST)
+		local now = os.clock()
+		if rest > PACE_FREE and p.drawnAt ~= nil and now - p.drawnAt < took + rest then return false end
+		p.drawnAt = now
+		return true
+	end
+
+	-- Once every few seconds, with the debug log on: how long the mod's own work takes and how the
+	-- frames run, to tell the mod's share of a stutter from the game's.
+	local function perfLog(now)
+		local p = S.perf
+		if p.logAt == nil then p.logAt = now end
+		if now - p.logAt < PERF_EVERY then return end
+		local span = now - p.logAt
+		p.logAt = now
+		if debugOn() and #S.points > 0 and p.frames > 0 then
+			local function part(name)
+				local n = p.count[name] or 0
+				if n == 0 then return name .. " -" end
+				return string.format("%s %.1f ms x%d", name, p.sum[name] / n * 1000, n)
+			end
+			local plan = S.plan
+			local own = (p.sum.plan or 0) + (p.sum.proposal or 0) + (p.sum.drawing or 0) + (p.sum.check or 0)
+			say(string.format(
+				"perf: %d waypoints, %d track pieces, %d lines drawn | frames %.1f ms, worst %.0f ms | %s | %s | %s | %s | mod %.0f%% of the time | game after a preview +%.0f ms, previews %.2f s apart | held back %d",
+				realCount(), plan and #plan.edges or 0, p.lines or 0, p.gaps / p.frames * 1000, p.worst * 1000,
+				part("plan"), part("drawing"), part("proposal"), part("check"), own / span * 100,
+				(p.previewCost or 0) * 1000, B.previewPace(), p.held or 0))
+		end
+		p.sum, p.count, p.frames, p.gaps, p.worst, p.held = {}, {}, 0, 0, 0, 0
+	end
+
 	local function step()
+		S.frame = (S.frame or 0) + 1
+		-- The time between two frames, and what the game adds to it in the frames after a preview.
+		do
+			local p, now = S.perf, os.clock()
+			if p.stepAt ~= nil then
+				local gap = now - p.stepAt
+				p.frames, p.gaps = p.frames + 1, p.gaps + gap
+				if gap > p.worst then p.worst = gap end
+				if (p.previewSent or 0) > 0 then
+					p.previewSent = p.previewSent - 1
+					p.previewGap = math.max(p.previewGap or 0, gap)
+					if p.previewSent == 0 then
+						p.previewCost = math.max(0, p.previewGap - (p.usual or 0))
+						p.previewGap = nil
+					end
+				else
+					p.usual = p.usual and (p.usual * 0.9 + gap * 0.1) or gap
+				end
+			end
+			p.stepAt = now
+			perfLog(now)
+		end
 		if S.busy and os.clock() - S.busySince > BUILD_TIMEOUT then
 			S.busy = false
 			setStatus(tr("Not built: the game gave no answer."))
@@ -489,23 +597,8 @@ return function(B)
 					end
 					if setHeight(p, z, GROUND_CATCH) then bump() end
 				end
-			elseif p ~= nil then
-				local pos = cursor()
-				if pos ~= nil then
-					local x, y = pos.x + drag.ox, pos.y + drag.oy
-					if math.abs(x - p.x) > 0.2 or math.abs(y - p.y) > 0.2 then
-						-- At a locked section the waypoint lets go of the path while it is dragged: the
-						-- sections at it follow, the rest of the path stays.
-						if drag.rehold == nil then
-							F.release(S.selected, true)
-							drag.rehold = S.selected
-						end
-						p.x, p.y = x, y
-						p.snap, p.side = snapsAt(x, y)
-						if p.side ~= nil then p.z = nil end
-						bump()
-					end
-				end
+			elseif p ~= nil and paced("drag") then
+				moveDragged()
 			end
 		end
 		-- The button under the cursor lights up and explains itself.
@@ -531,7 +624,7 @@ return function(B)
 			local dx, dy = at.x - (last.ex or last.x), at.y - (last.ey or last.y)
 			if dx * dx + dy * dy < (markerRadius() * LEAD_START) ^ 2 then
 				dropLead()
-			elseif over == nil and onPoint == nil and S.menu == nil then
+			elseif over == nil and onPoint == nil and S.menu == nil and paced("lead") then
 				moveLead(at)
 			end
 		elseif leadIndex() ~= nil and (S.busy or not S.leading) then
@@ -577,7 +670,7 @@ return function(B)
 				local ok, err = pcall(step)
 				if not ok then warn("step failed: " .. tostring(err)) end
 			end
-			if drawState:old() ~= S.draw then drawState:set(S.draw) end
+			if drawState:old() ~= S.draw and drawDue() then drawState:set(S.draw) end
 		end)
 
 		local actionFn = function()
@@ -626,7 +719,10 @@ return function(B)
 				}
 				if S.info ~= nil and S.info.id == preview.id then inTheWay = S.info.entities end
 			end
+			local began = os.clock()
 			local okBag, bag = pcall(overlay)
+			B.perfDone("drawing", began)
+			if okBag and type(bag) == "table" then S.perf.lines = #bag end
 			if not okBag then
 				warn("lines failed: " .. tostring(bag))
 				bag = {}
