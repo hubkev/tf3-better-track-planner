@@ -256,10 +256,6 @@ return function(B)
 		end
 		-- While nothing is being drawn: the button that takes drawing up again, in the same row.
 		if S.lead and not S.leading and not S.busy then out.continue = F.onBoard(p.ex, p.ey, p.ez, r * 4.35, -r * 3.2) end
-		-- With two sections or more: the lock for all of them at once, at the end of the row.
-		if count >= 3 and not S.busy then
-			out.lockAll = F.onBoard(p.ex, p.ey, p.ez, r * (S.leading and 8.0 or (out.continue ~= nil and 6.6 or 4.2)), -r * 3.2)
-		end
 		if next(out) == nil then return nil end
 		return out
 	end
@@ -496,21 +492,6 @@ return function(B)
 		return true
 	end
 
-	-- All sections locked at once, or, when they all are, all locks off.
-	local function allLocked()
-		local n = realCount()
-		if n < 2 then return false end
-		for i = 1, n - 1 do
-			if not S.points[i].lock then return false end
-		end
-		return true
-	end
-	local function lockAll()
-		local on = not allLocked()
-		dropLead()
-		for i = 1, realCount() - 1 do setLock(i, on) end
-	end
-
 	local function cycleSpan(index)
 		local p = S.points[index]
 		if p ~= nil then setSpan(index, NEXT_KIND[p.seg or "ground"]) end
@@ -519,7 +500,6 @@ return function(B)
 	B.aboveGround, B.pickPoint, B.controlsAt, B.SPAN_BUTTON = aboveGround, pickPoint, controlsAt, SPAN_BUTTON
 	B.spanOf, B.shapeOf, B.spanControlsAt, B.PICK = spanOf, shapeOf, spanControlsAt, PICK
 	B.hasSection, B.lockOf, B.setLock = hasSection, lockOf, setLock
-	B.allLocked, B.lockAll = allLocked, lockAll
 	B.pickOf, B.menuChoices, B.menuControlsAt, B.menuUnder = pickOf, menuChoices, menuControlsAt, menuUnder
 	B.pathControlsAt, B.controlUnder, B.pickCurve, B.removePoint = pathControlsAt, controlUnder, pickCurve, removePoint
 	B.clearPath, B.setHeight, B.proposeFollow, B.moveLead = clearPath, setHeight, proposeFollow, moveLead

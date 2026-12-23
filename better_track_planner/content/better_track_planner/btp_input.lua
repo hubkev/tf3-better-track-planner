@@ -82,9 +82,6 @@ return function(B)
 			return tr("Click: build the whole path.")
 		elseif control == "cancel" then
 			return tr("Click: discard the path.")
-		elseif control == "lockAll" then
-			if B.allLocked() then return tr("Click: take the locks off all sections.") end
-			return tr("Click: lock all sections. Each stays as it is unless you change it itself.")
 		elseif control == "continue" then
 			return tr("Click: go on drawing from the last waypoint.")
 		end
@@ -250,11 +247,6 @@ return function(B)
 		end
 		if control == "cancel" then
 			clearPath()
-			return
-		end
-		if control == "lockAll" then
-			B.lockAll()
-			redraw()
 			return
 		end
 		-- The menu of a section: a click on a choice takes it, a click on a button of a section opens

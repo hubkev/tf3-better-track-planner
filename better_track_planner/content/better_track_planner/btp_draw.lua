@@ -613,10 +613,6 @@ return function(B)
 			buttonEdges(buttons, "build", pathControls.build, true, radius * 1.2, refused and "yellow" or nil, taken)
 			buttonEdges(buttons, "cancel", pathControls.cancel, false, radius * 1.2, nil, taken)
 		end
-		if pathControls ~= nil and pathControls.lockAll ~= nil then
-			local all = B.allLocked()
-			buttonEdges(buttons, all and "lock" or "unlock", pathControls.lockAll, all, radius * SPAN_BUTTON, "lock", taken, "lockAll")
-		end
 		if pathControls ~= nil and pathControls.continue ~= nil then
 			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end

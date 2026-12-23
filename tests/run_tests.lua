@@ -1761,20 +1761,7 @@ do
 		world.cursor = { x = mid.x, y = mid.y, z = 100 }; frame()
 		mouse(T.PressedOutside, 2, 10, 10); mouse(T.Clicked, 2, 10, 10); mouse(T.Released, 2, 10, 10)
 		check(string.find(tip(), "4 waypoints", 1, true) ~= nil and exports.lock(1) == true, "lock: a right click takes such a waypoint out")
-		-- all at once, with the lock at the end of the row at the last waypoint
-		exports.lock(1, false); exports.lock(2, false); exports.lock(3, false)
-		frame()
-		local row = exports.pathControls()
-		check(row.lockAll ~= nil and near(row.lockAll.z, row.build.z, 1e-6), "lock: one lock for all sections, in the row at the last waypoint")
-		world.cursor = aim(row.lockAll.x, row.lockAll.y, row.lockAll.z); frame()
-		check(string.find(hint(), "lock all sections", 1, true) ~= nil, "lock: it says what it does (" .. hint() .. ")")
-		local unlocked = shapeUpTo(4)
-		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
-		check(exports.lock(1) and exports.lock(2) and exports.lock(3) and shapeUpTo(4) == unlocked, "lock: a click locks them all, as they are")
-		world.cursor = aim(row.lockAll.x, row.lockAll.y, row.lockAll.z); frame()
-		check(string.find(hint(), "take the locks off all", 1, true) ~= nil, "lock: then it takes them all off (" .. hint() .. ")")
-		mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
-		check(not exports.lock(1) and not exports.lock(2) and not exports.lock(3), "lock: and does")
+		exports.lock(2, false); exports.lock(3, false)
 		exports.lock(1, true)
 	end
 	-- a menu lists what is in force first

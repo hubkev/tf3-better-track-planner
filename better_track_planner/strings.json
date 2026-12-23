@@ -96,9 +96,7 @@
         "Click: take the lock off this section.": "Click: take the lock off this section.",
         "Guides": "Guides",
         "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.",
-        "Click: lock this section. It stays as it is unless you change it itself.": "Click: lock this section. It stays as it is unless you change it itself.",
-        "Click: lock all sections. Each stays as it is unless you change it itself.": "Click: lock all sections. Each stays as it is unless you change it itself.",
-        "Click: take the locks off all sections.": "Click: take the locks off all sections."
+        "Click: lock this section. It stays as it is unless you change it itself.": "Click: lock this section. It stays as it is unless you change it itself."
     },
     "de": {
         "%.0f %s | steepest %.1f %%": "%.0f %s | steilste Stelle %.1f %%",
@@ -197,8 +195,6 @@
         "Click: take the lock off this section.": "Klick: Sperre dieses Abschnitts aufheben.",
         "Guides": "Hilfslinien",
         "While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows.": "Beim Zeichnen: Linien und Bögen ab dem letzten Wegpunkt, an denen der nächste einrastet. An den Bögen steht die Geschwindigkeit, die ihre Kurve erlaubt.",
-        "Click: lock this section. It stays as it is unless you change it itself.": "Klick: diesen Abschnitt sperren. Er bleibt, wie er ist, solange du ihn nicht selbst änderst.",
-        "Click: lock all sections. Each stays as it is unless you change it itself.": "Klick: alle Abschnitte sperren. Jeder bleibt, wie er ist, solange du ihn nicht selbst änderst.",
-        "Click: take the locks off all sections.": "Klick: Sperren aller Abschnitte aufheben."
+        "Click: lock this section. It stays as it is unless you change it itself.": "Klick: diesen Abschnitt sperren. Er bleibt, wie er ist, solange du ihn nicht selbst änderst."
     }
 }
