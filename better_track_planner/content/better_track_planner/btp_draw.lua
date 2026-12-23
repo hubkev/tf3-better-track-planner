@@ -441,7 +441,7 @@ return function(B)
 		local radius = markerRadius()
 		local base = radius * 0.2
 		S.cam = cameraBasis()
-		local heights, blocks = {}, {}
+		local heights, blocks, details = {}, {}, {}
 		-- Over the game's track preview the line is only the slope marking.
 		local line = S.preview ~= nil and base * 0.6 or base
 		if plan ~= nil then
@@ -482,16 +482,60 @@ return function(B)
 			end
 			-- Each section has one sign above its middle, as the game's own track tool has: its lowest
 			-- speed, and right under it its steepest slope in the colour of the marking.
-			local slowest = {}
+			-- Closer in, where there is room for them, the stretches of a section that differ in speed
+			-- carry small signs of their own, the slowest first: from far away only the one sign shows.
+			local slowest, stretches = {}, {}
 			for _, edge in ipairs(plan.edges) do
 				if edge.speed ~= nil and edge.span ~= nil then
 					local sl = slowest[edge.span]
 					if sl == nil then
-						sl = { least = edge.speed, most = edge.speed, edge = edge }
+						sl = { least = edge.speed, most = edge.speed }
 						slowest[edge.span] = sl
 					end
-					if edge.speed < sl.least then sl.least, sl.edge = edge.speed, edge end
+					if edge.speed < sl.least then sl.least = edge.speed end
 					if edge.speed > sl.most then sl.most = edge.speed end
+					local kmh = math.floor(edge.speed * 3.6 + 0.5)
+					local last = stretches[#stretches]
+					if last == nil or last.span ~= edge.span or last.kmh ~= kmh then
+						last = { span = edge.span, kmh = kmh, length = 0, edges = {} }
+						stretches[#stretches + 1] = last
+					end
+					last.length = last.length + edge.length
+					last.edges[#last.edges + 1] = edge
+				end
+			end
+			local middles = {}
+			for _, sl in ipairs(plan.slopes or {}) do
+				if sl.span ~= nil then middles[sl.span] = sl end
+			end
+			table.sort(stretches, function(a, b)
+				if a.span ~= b.span then return a.span < b.span end
+				return a.kmh < b.kmh
+			end)
+			local shownIn = {}
+			for _, st in ipairs(stretches) do
+				local slow, mid = slowest[st.span], middles[st.span]
+				local least = slow and math.floor(slow.least * 3.6 + 0.5) or st.kmh
+				-- Only in a section whose speed changes, and only a stretch long enough on the screen.
+				if slow ~= nil and mid ~= nil and (slow.most - slow.least) * 3.6 > 2 and st.length >= radius * (st.kmh == least and 2.5 or 5) then
+					local edge = st.edges[math.floor((#st.edges + 1) / 2)]
+					local a, b = plan.nodes[edge.n0], plan.nodes[edge.n1]
+					local x, y, z = (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2
+					local known = shownIn[st.span] or {}
+					-- not where the section's own sign stands, and not a speed that already shows
+					local skip = (x - mid.x) ^ 2 + (y - mid.y) ^ 2 < (radius * 5) ^ 2
+					for _, v in ipairs(known) do
+						if math.abs(v - st.kmh) <= 2 then skip = true end
+					end
+					if not skip then
+						known[#known + 1] = st.kmh
+						shownIn[st.span] = known
+						local value, unit = shownSpeed(st.kmh)
+						details[#details + 1] = {
+							text = tostring(value), unit = unit, x = x, y = y, z = z, size = radius * 0.6, plate = "speed",
+							up = radius * 0.6, optional = true,
+						}
+					end
 				end
 			end
 			for _, sl in ipairs(plan.slopes or {}) do
@@ -500,17 +544,6 @@ return function(B)
 				if slow ~= nil then
 					local value, unit = shownSpeed(math.floor(slow.least * 3.6 + 0.5))
 					rows[#rows + 1] = { text = tostring(value), unit = unit, plate = "speed" }
-					-- Where a section is slower in one place than elsewhere, a dot on the line marks the
-					-- place, unless it is at a waypoint, whose ring is there.
-					if (slow.most - slow.least) * 3.6 > 2 then
-						local a, b = plan.nodes[slow.edge.n0], plan.nodes[slow.edge.n1]
-						local x, y, z = (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2
-						local free = true
-						for _, p in ipairs(S.points) do
-							if p.ex ~= nil and (p.ex - x) ^ 2 + (p.ey - y) ^ 2 < (radius * 2.5) ^ 2 then free = false end
-						end
-						if free then bag[#bag + 1] = ringEdge(x, y, z, radius * 0.22, color("speed"), base * 1.5) end
-					end
 				end
 				rows[#rows + 1] = { text = string.format("%.1f%%", sl.slope * 100), plate = geo.slopeClass(sl.slope, limit) }
 				blocks[#blocks + 1] = { rows = rows, x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85, up = radius * 0.8 }
@@ -618,6 +651,7 @@ return function(B)
 		end
 		placeSigns(bag, heights, taken)
 		placeBlocks(bag, blocks, taken)
+		placeSigns(bag, details, taken)
 		-- The speeds of the guides last, and only where nothing else is.
 		for _, sg in ipairs(guideLabels) do
 			local width = signWidth(sg.text, sg.unit, sg.size)

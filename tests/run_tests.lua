@@ -1998,6 +1998,30 @@ do
 	byKey.tpp_clear.onChangeFn(1)
 end
 
+-- The signs of a section: one from far away, and closer in the stretches that differ in speed as well.
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.eye = { x = 300, y = 13800, z = 1500 }
+	click(0, 14000); click(300, 14000); click(420, 14150); click(420, 14500)
+	world.cursor = nil
+	local camera = api.gui.camera
+	local height = camera.getHeightAboveTerrain
+	camera.getHeightAboveTerrain = function() return 2000 end
+	local t0 = os.clock()
+	while os.clock() - t0 < 0.1 do end
+	local far = #parts(frame()).EdgeRenderable.edges
+	camera.getHeightAboveTerrain = function() return 200 end
+	t0 = os.clock()
+	while os.clock() - t0 < 0.1 do end
+	frame()
+	local close = #parts(frame()).EdgeRenderable.edges
+	camera.getHeightAboveTerrain = height
+	check(close > far + 30, "signs: closer in, a section shows the speeds of its stretches too (" .. close .. " against " .. far .. ")")
+	world.eye = eye
+	byKey.tpp_clear.onChangeFn(1)
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
