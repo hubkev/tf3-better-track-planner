@@ -231,20 +231,16 @@ return function(B)
 	end
 
 	-- Size of the waypoint markers and of the click target, in metres: larger when the camera is far away.
-	-- Asked for very often while a frame is worked on, and the camera does not move within a frame:
-	-- the game is asked once per frame (S.frame counts them, see the step).
 	-- The size is that of the camera as it was last drawn for (S.camSeen, see the step): signs and
 	-- buttons are then the same from one drawing to the next and their lines can be kept.
 	local function markerRadius(live)
 		if not live and S.camSeen ~= nil and S.camSeen.size ~= nil then return S.camSeen.size end
-		if S.frame ~= nil and S.radiusFrame == S.frame then return S.radius end
 		local ok, h = pcall(function() return api.gui.camera.getHeightAboveTerrain() end)
 		local r = 6
 		if ok and type(h) == "number" then
 			r = h * 0.02
 			if r < 4 then r = 4 elseif r > 40 then r = 40 end
 		end
-		S.radius, S.radiusFrame = r, S.frame
 		return r
 	end
 

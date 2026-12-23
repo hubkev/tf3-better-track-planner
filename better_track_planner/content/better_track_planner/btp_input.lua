@@ -531,7 +531,6 @@ return function(B)
 	end
 
 	local function step()
-		S.frame = (S.frame or 0) + 1
 		-- The time between two frames, and what the game adds to it in the frames after a preview.
 		do
 			local p, now = S.perf, os.clock()

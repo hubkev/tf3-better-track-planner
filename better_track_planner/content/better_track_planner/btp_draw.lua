@@ -98,13 +98,11 @@ return function(B)
 	-- The camera for one drawing: where it is and along which line it looks, from the camera to the
 	-- spot it looks at. { ex, ey, ez, fx, fy (unit, on the map), sin, cos (of its pitch) }; nil where
 	-- the game does not tell both.
-	-- The game is asked once per frame (S.frame, see the step): the buttons alone ask many times.
 	-- liveCamera() is the camera as it is now. cameraBasis() is the camera the last drawing was made
 	-- for (S.camSeen, which the step takes anew when the camera has moved enough to be seen): so
 	-- signs and buttons stand the same from one drawing to the next, where they are drawn and where
 	-- they are clicked, and their lines can be kept.
 	local function liveCamera()
-		if S.frame ~= nil and S.camFrame == S.frame then return S.camOfFrame end
 		local ok, cam = pcall(function()
 			local eye = api.gui.camera.getEye()
 			local data = api.gui.camera.getCameraData()
@@ -121,7 +119,6 @@ return function(B)
 			return cam
 		end)
 		if not ok then cam = nil end
-		S.camOfFrame, S.camFrame = cam, S.frame
 		return cam
 	end
 	local function cameraBasis()
@@ -289,6 +286,7 @@ return function(B)
 	-- the camera looks the same way. `build(list)` puts the lines into list when they are not kept.
 	local kept, keeping, keptFor = {}, {}, nil
 	local whites = {}   -- white at each strength, made once
+	local pathKept      -- the line of the path of the last drawing: { plan, line, limit, view, keys, lines }
 	local function keep(bag, key, build)
 		local list = kept[key]
 		if list == nil then
@@ -314,6 +312,7 @@ return function(B)
 		end
 		keeping[key] = viz
 		if viz then bag[#bag + 1] = viz end
+		return key, viz
 	end
 	-- At the start of a drawing: what the last one kept is at hand, unless the camera has turned or zoomed.
 	local function keepStart()
@@ -366,44 +365,13 @@ return function(B)
 		return math.abs(cu) < depth * SEEN_SIDE and math.abs(cv) < depth * SEEN_UP
 	end
 
-	-- What is taken on the screen: boxes (see screenBox), also kept by the cells of a grid they lie
-	-- in, so a new box is held against the few near it and not against all of them.
-	local CELL = 0.06
+	-- What is taken on the screen: a list of boxes (see screenBox).
 	local function take(taken, box)
-		if box == nil then return end
-		taken[#taken + 1] = box
-		local cells = taken.cells
-		if cells == nil then
-			cells = {}
-			taken.cells = cells
-		end
-		for cx = math.floor(box[1] / CELL), math.floor(box[2] / CELL) do
-			for cy = math.floor(box[3] / CELL), math.floor(box[4] / CELL) do
-				local key = cx * 4096 + cy
-				local cell = cells[key]
-				if cell == nil then
-					cell = {}
-					cells[key] = cell
-				end
-				cell[#cell + 1] = box
-			end
-		end
+		if box ~= nil then taken[#taken + 1] = box end
 	end
 	local function overlaps(box, taken)
-		local cells = taken.cells
-		if cells == nil then return false end
-		-- A box far off the screen spans very many cells: it meets nothing that is drawn.
-		if box[2] - box[1] > 4 or box[4] - box[3] > 4 then return false end
-		for cx = math.floor(box[1] / CELL), math.floor(box[2] / CELL) do
-			for cy = math.floor(box[3] / CELL), math.floor(box[4] / CELL) do
-				local cell = cells[cx * 4096 + cy]
-				if cell ~= nil then
-					for i = 1, #cell do
-						local t = cell[i]
-						if box[1] < t[2] and box[2] > t[1] and box[3] < t[4] and box[4] > t[3] then return true end
-					end
-				end
-			end
+		for _, t in ipairs(taken) do
+			if box[1] < t[2] and box[2] > t[1] and box[3] < t[4] and box[4] > t[3] then return true end
 		end
 		return false
 	end
@@ -574,12 +542,24 @@ return function(B)
 		-- Over the game's track preview the line is only the slope marking.
 		local line = S.preview ~= nil and base * 0.6 or base
 		if plan ~= nil then
-			for i, piece in ipairs(plan.pieces) do
-				if not (piece.kind == "tunnel" and i % 2 == 0) then
-					local width = piece.kind == "bridge" and line * 2 or line
-					local class = geo.slopeClass(piece.slope, limit)
-					keepLine(bag, piece, class, color(class), width)
+			-- The line of a path that has not changed since the last drawing is taken as it was.
+			local same = pathKept ~= nil and pathKept.plan == plan and pathKept.line == line and pathKept.limit == limit and pathKept.view == keptFor
+			if same then
+				for k, key in ipairs(pathKept.keys) do
+					local viz = pathKept.lines[k]
+					keeping[key] = viz
+					if viz then bag[#bag + 1] = viz end
 				end
+			else
+				local keys, lines = {}, {}
+				for i, piece in ipairs(plan.pieces) do
+					if not (piece.kind == "tunnel" and i % 2 == 0) then
+						local width = piece.kind == "bridge" and line * 2 or line
+						local class = geo.slopeClass(piece.slope, limit)
+						keys[#keys + 1], lines[#lines + 1] = keepLine(bag, piece, class, color(class), width)
+					end
+				end
+				pathKept = { plan = plan, line = line, limit = limit, view = keptFor, keys = keys, lines = lines }
 			end
 			for _, c in ipairs(plan.crossings or {}) do
 				-- At the height the path needs there: red where the path does not reach it.
