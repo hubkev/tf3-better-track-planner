@@ -454,20 +454,26 @@ return function(B)
 	end
 
 	-- The track nodes within radius of (x, y): where a path can start or end without splitting a track.
+	-- If there are more than HINT_MAX, the nearest: not the first the game happens to name, which left
+	-- out nodes right at the cursor and showed ones farther away.
 	local function trackNodesNear(x, y, radius)
 		local out = {}
 		pcall(function()
 			for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_NODE) or {}) do
-				if #out >= HINT_MAX then break end
 				if #trackEdgesAt(id) > 0 then
 					local comp = component(id, "BASE_NODE")
 					if comp ~= nil then
 						local p = comp.position
-						out[#out + 1] = { node = id, x = p.x, y = p.y, z = p.z }
+						out[#out + 1] = { node = id, x = p.x, y = p.y, z = p.z, far = (p.x - x) ^ 2 + (p.y - y) ^ 2 }
 					end
 				end
 			end
 		end)
+		table.sort(out, function(a, b)
+			if a.far ~= b.far then return a.far < b.far end
+			return a.node < b.node
+		end)
+		for k = #out, HINT_MAX + 1, -1 do out[k] = nil end
 		return out
 	end
 

@@ -15,6 +15,8 @@ return function(B)
 	local NICE = { 20, 30, 40, 50, 60, 80, 100, 120, 140, 160, 200, 250, 300 }
 	local ARC_MARGIN = 1.02    -- an arc is this much wider than its speed needs
 	local ARC_SWEEP = math.rad(120)
+	local ARC_LEAST = math.rad(60)   -- an arc is drawn at least this far round, if that is not much longer than the lines
+	local REACH_AHEAD, REACH_LEAST = 2.5, 60   -- the guides reach this many times as far as the cursor is, and at least this many marker radii
 	local CATCH = 1.3          -- the cursor snaps to a guide this many marker radii away
 
 	local function on()
@@ -113,7 +115,7 @@ return function(B)
 		if b == nil then return nil end
 		local tail = S.points[b.index]
 		local far = math.sqrt((cx - b.x) ^ 2 + (cy - b.y) ^ 2)
-		local reach = math.max(far * 1.6, markerRadius() * 30)
+		local reach = math.max(far * REACH_AHEAD, markerRadius() * REACH_LEAST)
 		local out = { reach = reach, base = b }
 		local fx, fy = F.onLine(b.index, b.x + b.dx * 100 - b.dy * 37, b.y + b.dy * 100 + b.dx * 37)
 		local given = math.abs((fx - b.x) * b.dy - (fy - b.y) * b.dx) < 1e-3 and tail.straight
@@ -137,7 +139,8 @@ return function(B)
 					local ox, oy = b.x - b.dy * side * tier.radius, b.y + b.dx * side * tier.radius
 					local g = {
 						kind = "arc", x = b.x, y = b.y, dx0 = b.dx, dy0 = b.dy, cx = ox, cy = oy, radius = tier.radius, side = side, kmh = tier.kmh,
-						sweep = math.min(ARC_SWEEP, reach / tier.radius),
+						-- a wide arc runs on for a good part of its turn, however near the cursor is
+						sweep = math.min(ARC_SWEEP, math.max(reach, math.min(tier.radius * ARC_LEAST, reach * 2.5)) / tier.radius),
 					}
 					local vx, vy = cx - ox, cy - oy
 					local l = math.sqrt(vx * vx + vy * vy)

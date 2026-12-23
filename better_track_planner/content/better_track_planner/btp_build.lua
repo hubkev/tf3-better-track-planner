@@ -525,7 +525,7 @@ return function(B)
 							for _, u in ipairs({ 0, 0.5, 1 }) do
 								local q, der = geo.edgeAt(t.p0, t.t0, t.p1, t.t1, u)
 								local l = math.sqrt(der.x * der.x + der.y * der.y)
-								if l > 1e-6 and #hints < HINT_MAX then
+								if l > 1e-6 then
 									for _, sign in ipairs({ 1, -1 }) do
 										hints[#hints + 1] = {
 											node = t.id * 8 + u * 4 + sign, beside = true,
@@ -555,7 +555,8 @@ return function(B)
 						break
 					end
 				end
-				if free then shown[#shown + 1] = h end
+				-- nearest first: if there are too many, the far ones go
+				if free and #shown < HINT_MAX then shown[#shown + 1] = h end
 			end
 			hints = shown
 			-- The next press, or the waypoint in the hand, would dock here.

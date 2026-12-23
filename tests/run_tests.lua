@@ -1995,6 +1995,22 @@ do
 	camera.getHeightAboveTerrain = height
 	local first = (exports.hints())[1]
 	check(far == 1 and first.x == 2030, "rings: from far away those that would lie on one another are one, the one nearest to the cursor (" .. far .. ")")
+	-- with more nodes in reach than rings are drawn, the nearest ones have theirs
+	camera.getHeightAboveTerrain = function() return 300 end
+	for k = 1, 60 do
+		world.nodes[2000 + k] = { position = { x = 2100 - k, y = 13070, z = 100 } }
+		world.nodes[3000 + k] = { position = { x = 2100 - k, y = 13071, z = 100 } }
+		world.edges[2000 + k] = { roadType = 1, type = 0, node0 = 2000 + k, node1 = 3000 + k, objects = {}, tangent0 = { x = 0, y = 1, z = 0 }, tangent1 = { x = 0, y = 1, z = 0 } }
+	end
+	world.cursor = { x = 2030, y = 13004, z = 100 }
+	rings()
+	local nearestShown = false
+	for _, h in ipairs((exports.hints())) do
+		if h.x == 2030 and h.y == 13000 then nearestShown = true end
+	end
+	check(nearestShown, "rings: with very many nodes in reach, the one at the cursor still has its ring")
+	camera.getHeightAboveTerrain = height
+	for k = 1, 60 do world.nodes[2000 + k], world.nodes[3000 + k], world.edges[2000 + k] = nil, nil, nil end
 	world.edges[290], world.edges[291], world.nodes[320], world.nodes[321], world.nodes[322] = nil, nil, nil, nil, nil
 	world.eye = eye
 	byKey.tpp_clear.onChangeFn(1)
