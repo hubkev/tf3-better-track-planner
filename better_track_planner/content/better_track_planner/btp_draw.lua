@@ -526,9 +526,9 @@ return function(B)
 			for _, g in ipairs(guides) do
 				local hit = S.guideHit ~= nil and S.guideHit.kind == g.kind and S.guideHit.angle == g.angle
 					and S.guideHit.radius == g.radius and S.guideHit.side == g.side
-				local alpha = hit and 0.95 or math.max(0.10, 0.55 * (1 - g.off / fade))
+				local alpha = hit and 0.95 or math.max(0.34, 0.75 * (1 - g.off / fade))
 				local col = api.type.Vec4f.new(1, 1, 1, alpha)
-				local width = hit and base * 0.7 or base * 0.4
+				local width = hit and base * 0.75 or base * 0.5
 				local length = g.kind == "arc" and g.radius * g.sweep or g.length
 				local function at(s)
 					if g.kind == "line" then return g.x + g.dx * s, g.y + g.dy * s end
@@ -552,7 +552,7 @@ return function(B)
 					local value, unit = shownSpeed(g.kmh)
 					guideLabels[#guideLabels + 1] = {
 						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = radius * (hit and 0.75 or 0.6),
-						col = api.type.Vec4f.new(1, 1, 1, hit and 0.95 or math.max(0.35, alpha)),
+						col = api.type.Vec4f.new(1, 1, 1, hit and 0.95 or math.max(0.6, alpha)),
 					}
 				end
 			end
