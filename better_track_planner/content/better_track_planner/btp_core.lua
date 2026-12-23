@@ -366,11 +366,23 @@ return function(B)
 			for _, id in ipairs(octree.findEntitiesInCircle(vec2(x, y), radius, api.type.ComponentType.BASE_EDGE) or {}) do
 				local edge = component(id, "BASE_EDGE")
 				-- A track with a stop or a waypoint on it is not split. Signals go with their part.
-				if edge ~= nil and isTrack(edge) and signalsOn(edge) ~= nil then
+				local signals = edge ~= nil and isTrack(edge) and signalsOn(edge) or nil
+				if signals ~= nil then
 					local p0, t0, p1, t1 = edgeCurve(edge)
 					if p0 ~= nil then
 						local u, d = geo.nearestOnEdge(p0, t0, p1, t1, x, y)
 						local length = geo.edgeLength(p0, t0, p1, t1)
+						-- Right at a signal the game builds no switch: the dock keeps a little distance to
+						-- each signal of the track, on the side of it where the cursor is.
+						local room = geo.SIGNAL_ROOM * 1.1 / math.max(length, 1e-6)
+						for _ = 1, 2 do
+							for _, signal in ipairs(signals) do
+								if math.abs(u - signal.u) < room then u = signal.u + (u >= signal.u and room or -room) end
+							end
+						end
+						for _, signal in ipairs(signals) do
+							if math.abs(u - signal.u) < room * 0.99 or u <= 0 or u >= 1 then d = radius + 1 end
+						end
 						if d <= radius and (bestD == nil or d < bestD) and u * length >= SPLIT_MIN and (1 - u) * length >= SPLIT_MIN then
 							local pos, der = geo.edgeAt(p0, t0, p1, t1, u)
 							local l = math.sqrt(der.x * der.x + der.y * der.y)

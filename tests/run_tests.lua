@@ -2103,6 +2103,38 @@ do
 	world.eye = eye
 end
 
+-- A dock on a track keeps a little distance to the signals of that track.
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye, objects = world.eye, world.objects
+	world.eye = { x = 3000, y = 16800, z = 600 }
+	world.nodes[420] = { position = { x = 2900, y = 17000, z = 100 } }
+	world.nodes[421] = { position = { x = 3100, y = 17000, z = 100 } }
+	world.edges[397] = { roadType = 1, type = 0, node0 = 420, node1 = 421, objects = { { 520, 2 } },
+		tangent0 = { x = 200, y = 0, z = 0 }, tangent1 = { x = 200, y = 0, z = 0 } }
+	world.objects = { [520] = { object = { param = 0.5 }, list = { signals = { { type = 0 } } } } }
+	exports.lead(false)
+	-- right at the signal, a little after it: the dock is 4.4 m after it
+	click(3001, 17000)
+	click(3050, 17200)
+	local first = exports.plan().nodes[1]
+	check(near(first.y, 17000, 0.01) and near(first.x, 3004.4, 0.05), "signal: a dock right after a signal keeps its distance (" .. first.x .. ")")
+	byKey.tpp_clear.onChangeFn(1)
+	click(2999, 17000)
+	click(2950, 17200)
+	first = exports.plan().nodes[1]
+	check(near(first.x, 2995.6, 0.05), "signal: and one right before it, on its side (" .. first.x .. ")")
+	byKey.tpp_clear.onChangeFn(1)
+	-- away from the signal the dock is where the cursor is
+	click(3030, 17000)
+	click(3050, 17200)
+	first = exports.plan().nodes[1]
+	check(near(first.x, 3030, 0.05), "signal: away from it the dock is under the cursor (" .. first.x .. ")")
+	byKey.tpp_clear.onChangeFn(1)
+	world.edges[397], world.nodes[420], world.nodes[421] = nil, nil, nil
+	world.objects, world.eye = objects, eye
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
