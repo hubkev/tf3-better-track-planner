@@ -82,6 +82,10 @@ return function(B)
 			return tr("Click: build the whole path.")
 		elseif control == "cancel" then
 			return tr("Click: discard the path.")
+		elseif control == "drop" then
+			local tail = S.points[realCount()]
+			if tail ~= nil and tail.drop then return tr("Click: the next waypoint keeps the height of this one again.") end
+			return tr("Click: put the next waypoint on the ground, so the path comes down again.")
 		elseif control == "continue" then
 			return tr("Click: go on drawing from the last waypoint.")
 		end
@@ -249,6 +253,12 @@ return function(B)
 			clearPath()
 			return
 		end
+		if control == "drop" then
+			local tail = S.points[#S.points]
+			if tail ~= nil then tail.drop = not tail.drop or nil end
+			bump()
+			return
+		end
 		-- The menu of a section: a click on a choice takes it, a click on a button of a section opens
 		-- that button's menu, and any other click only closes the open menu.
 		local choice = pickOf(control)
@@ -336,7 +346,8 @@ return function(B)
 				point.x, point.y = F.onLine(#S.points, point.x, point.y)
 				-- A new waypoint after a raised or lowered one continues at that height: a bridge stays level.
 				local last = S.points[#S.points]
-				if last ~= nil and last.z ~= nil then setHeight(point, last.z, 0.25) end
+				if last ~= nil and last.z ~= nil and not last.drop then setHeight(point, last.z, 0.25) end
+				if last ~= nil then last.drop = nil end
 				S.points[#S.points + 1] = point
 				index = #S.points
 				-- Drawing goes on from here, unless the path has just arrived at a track.
@@ -416,7 +427,7 @@ return function(B)
 						dropLead()
 						-- what was chosen for a section that is not drawn after all goes with it
 						local tail = S.points[#S.points]
-						if tail ~= nil then tail.seg, tail.straight, tail.follow = nil, nil, nil end
+						if tail ~= nil then tail.seg, tail.straight, tail.follow, tail.drop = nil, nil, nil, nil end
 						bump()
 						S.lastRemove = os.clock()
 					end

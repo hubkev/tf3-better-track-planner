@@ -256,6 +256,9 @@ return function(B)
 		end
 		-- While nothing is being drawn: the button that takes drawing up again, in the same row.
 		if S.lead and not S.leading and not S.busy then out.continue = F.onBoard(p.ex, p.ey, p.ez, r * 4.35, -r * 3.2) end
+		-- While drawing from a waypoint with a height of its own, the next one keeps that height. The
+		-- button at the end of the row puts the next one on the ground again.
+		if S.leading and p.z ~= nil and not S.busy then out.drop = F.onBoard(p.ex, p.ey, p.ez, r * 8.0, -r * 3.2) end
 		if next(out) == nil then return nil end
 		return out
 	end
@@ -370,7 +373,7 @@ return function(B)
 		p.x, p.y = F.onLine(#S.points - 1, x, y)
 		p.z = nil
 		local last = S.points[#S.points - 1]
-		if last ~= nil and last.z ~= nil then setHeight(p, last.z, 0.25) end
+		if last ~= nil and last.z ~= nil and not last.drop then setHeight(p, last.z, 0.25) end
 		p.snap, p.side = snapsAt(p.x, p.y)
 		if p.side ~= nil then p.z = nil end
 		proposeFollow(#S.points - 1)

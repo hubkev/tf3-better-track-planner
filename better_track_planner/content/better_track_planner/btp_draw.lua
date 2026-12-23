@@ -646,6 +646,10 @@ return function(B)
 			buttonEdges(buttons, "build", pathControls.build, true, radius * 1.2, refused and "yellow" or nil, taken)
 			buttonEdges(buttons, "cancel", pathControls.cancel, false, radius * 1.2, nil, taken)
 		end
+		if pathControls ~= nil and pathControls.drop ~= nil then
+			local tail = S.points[B.realCount()]
+			buttonEdges(buttons, "reset", pathControls.drop, tail ~= nil and tail.drop == true, radius * SPAN_BUTTON, "white", taken, "drop")
+		end
 		if pathControls ~= nil and pathControls.continue ~= nil then
 			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
 		end

@@ -2022,6 +2022,38 @@ do
 	byKey.tpp_clear.onChangeFn(1)
 end
 
+-- Drawing on from a raised waypoint keeps its height; a button at that waypoint puts the next one on the ground.
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.eye = { x = 300, y = 14800, z = 1500 }
+	exports.lead(true)
+	click(0, 15000); click(300, 15000)
+	check(exports.pathControls().drop == nil, "down: no button at a waypoint on the ground")
+	byKey.tpp_raise.onChangeFn(1); byKey.tpp_raise.onChangeFn(1)
+	frame()
+	local row = exports.pathControls()
+	check(row.drop ~= nil and near(row.drop.z, row.build.z, 1e-6), "down: a button in the row at a raised waypoint, while drawing")
+	world.cursor = { x = 700, y = 15000, z = 100 }; frame()
+	local nodes = exports.plan().nodes
+	local up = nodes[#nodes].z
+	check(up > 100.5, "down: (the path to the cursor keeps the height: " .. up .. ")")
+	row = exports.pathControls()
+	world.cursor = aim(row.drop.x, row.drop.y, row.drop.z); frame()
+	check(string.find(hint(), "on the ground", 1, true) ~= nil, "down: the button says what it does (" .. hint() .. ")")
+	mouse(T.Pressed, 0); mouse(T.Released, 0); frame()
+	check(string.find(tip(), "2 waypoints", 1, true) ~= nil and exports.leading() == true, "down: a click sets nothing and drawing goes on")
+	world.cursor = { x = 700, y = 15000, z = 100 }; frame()
+	nodes = exports.plan().nodes
+	check(near(nodes[#nodes].z, 100, 0.01), "down: the path to the cursor comes down to the ground (" .. nodes[#nodes].z .. ")")
+	click(700, 15000)
+	nodes = exports.plan().nodes
+	check(string.find(tip(), "3 waypoints", 1, true) ~= nil and near(nodes[#nodes].z, 100, 0.01) and exports.pathControls().drop == nil, "down: set, the waypoint is on the ground, and the button is gone")
+	exports.lead(false)
+	byKey.tpp_clear.onChangeFn(1)
+	world.eye = eye
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
