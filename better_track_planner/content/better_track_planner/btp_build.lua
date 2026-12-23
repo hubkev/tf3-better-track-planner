@@ -448,6 +448,7 @@ return function(B)
 	end
 
 	-- Looks for docks near the cursor, a few times a second.
+	local HINT_APART = 1.15   -- rings nearer to one another than this many marker radii show as one
 	local function refreshHints()
 		local now = os.clock()
 		if now - S.hintAt < HINT_PACE then return end
@@ -484,6 +485,26 @@ return function(B)
 					end
 				end)
 			end
+			-- Rings that would lie on one another, as the camera now is, are one ring: the one nearest
+			-- to the cursor, which is where a click there docks. Closer in, each shows by itself.
+			table.sort(hints, function(a, b)
+				local da, db = (a.x - pos.x) ^ 2 + (a.y - pos.y) ^ 2, (b.x - pos.x) ^ 2 + (b.y - pos.y) ^ 2
+				if da ~= db then return da < db end
+				return a.node < b.node
+			end)
+			local apart = (markerRadius() * HINT_APART) ^ 2
+			local shown = {}
+			for _, h in ipairs(hints) do
+				local free = true
+				for _, s in ipairs(shown) do
+					if (h.x - s.x) ^ 2 + (h.y - s.y) ^ 2 < apart then
+						free = false
+						break
+					end
+				end
+				if free then shown[#shown + 1] = h end
+			end
+			hints = shown
 			-- The next press, or the waypoint in the hand, would dock here.
 			local dock, side = snapsAt(pos.x, pos.y)
 			if side ~= nil then
@@ -492,7 +513,9 @@ return function(B)
 				hover = dock
 			end
 		end
-		local key = #hints .. ":" .. (hints[1] and hints[1].node or 0) .. ":" .. (hints[#hints] and hints[#hints].node or 0)
+		local names = {}
+		for i, h in ipairs(hints) do names[i] = tostring(h.node) end
+		local key = table.concat(names, ",")
 		if hover ~= nil then
 			key = key .. ":" .. hover.kind .. (hover.node or hover.edge) .. string.format(":%.0f:%.0f", hover.x, hover.y)
 		end

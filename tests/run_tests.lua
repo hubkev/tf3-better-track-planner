@@ -1976,6 +1976,41 @@ do
 	world.eye = eye
 end
 
+-- Rings on tracks that would lie on one another show as one; closer in, each shows.
+do
+	byKey.tpp_clear.onChangeFn(1)
+	local eye = world.eye
+	world.nodes[320] = { position = { x = 2000, y = 13000, z = 100 } }
+	world.nodes[321] = { position = { x = 2030, y = 13000, z = 100 } }
+	world.nodes[322] = { position = { x = 2060, y = 13000, z = 100 } }
+	world.edges[290] = { roadType = 1, type = 0, node0 = 320, node1 = 321, objects = {}, tangent0 = { x = 30, y = 0, z = 0 }, tangent1 = { x = 30, y = 0, z = 0 } }
+	world.edges[291] = { roadType = 1, type = 0, node0 = 321, node1 = 322, objects = {}, tangent0 = { x = 30, y = 0, z = 0 }, tangent1 = { x = 30, y = 0, z = 0 } }
+	local function rings()
+		local t0 = os.clock()
+		while os.clock() - t0 < 0.15 do end
+		frame(); frame()
+		local n = 0
+		for _, h in ipairs((exports.hints())) do
+			if h.y == 13000 then n = n + 1 end
+		end
+		return n
+	end
+	world.eye = { x = 2030, y = 12900, z = 400 }
+	world.cursor = { x = 2034, y = 13010, z = 100 }
+	check(rings() == 3, "rings: close in, each node of the track has its ring")
+	local camera = api.gui.camera
+	local height = camera.getHeightAboveTerrain
+	camera.getHeightAboveTerrain = function() return 2000 end
+	world.cursor = { x = 2035, y = 13010, z = 100 }
+	local far = rings()
+	camera.getHeightAboveTerrain = height
+	local first = (exports.hints())[1]
+	check(far == 1 and first.x == 2030, "rings: from far away those that would lie on one another are one, the one nearest to the cursor (" .. far .. ")")
+	world.edges[290], world.edges[291], world.nodes[320], world.nodes[321], world.nodes[322] = nil, nil, nil, nil, nil
+	world.eye = eye
+	byKey.tpp_clear.onChangeFn(1)
+end
+
 for _, line in ipairs(printed) do check(string.find(line, "failed", 1, true) == nil, "log: " .. line) end
 check(#printed >= 4, "log: build lines written")
 realPrint(string.format("%d checks, %d failures", checks, failures))
