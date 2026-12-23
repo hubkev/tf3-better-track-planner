@@ -99,7 +99,11 @@ return function(B)
 	-- spot it looks at. { ex, ey, ez, fx, fy (unit, on the map), sin, cos (of its pitch) }; nil where
 	-- the game does not tell both.
 	-- The game is asked once per frame (S.frame, see the step): the buttons alone ask many times.
-	local function cameraBasis()
+	-- liveCamera() is the camera as it is now. cameraBasis() is the camera the last drawing was made
+	-- for (S.camSeen, which the step takes anew when the camera has moved enough to be seen): so
+	-- signs and buttons stand the same from one drawing to the next, where they are drawn and where
+	-- they are clicked, and their lines can be kept.
+	local function liveCamera()
 		if S.frame ~= nil and S.camFrame == S.frame then return S.camOfFrame end
 		local ok, cam = pcall(function()
 			local eye = api.gui.camera.getEye()
@@ -119,6 +123,9 @@ return function(B)
 		if not ok then cam = nil end
 		S.camOfFrame, S.camFrame = cam, S.frame
 		return cam
+	end
+	local function cameraBasis()
+		return S.camSeen or liveCamera()
 	end
 
 	-- All boards of one drawing are parallel to the screen: they face along the camera's own line of
@@ -692,7 +699,7 @@ return function(B)
 					local value, unit = shownSpeed(g.kmh)
 					guideLabels[#guideLabels + 1] = {
 						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = radius * (hit and 0.75 or 0.6),
-						col = api.type.Vec4f.new(1, 1, 1, hit and 0.95 or math.max(0.6, alpha)),
+						alpha = hit and 0.95 or 0.6,
 					}
 				end
 			end
@@ -770,9 +777,12 @@ return function(B)
 			local box = screenBox(sg.x, sg.y, sg.z, left, up, left + width, up + sg.size)
 			if box ~= nil and not overlaps(box, taken) then
 				take(taken, box)
-				local b = board(sg.x, sg.y, sg.z)
-				writeText(bag, b, sg.text, left, up, sg.size, sg.col)
-				writeText(bag, b, sg.unit, left + (glyphs.width(sg.text) + UNIT_GAP) * sg.size, up, sg.size * UNIT_SIZE, sg.col)
+				keep(bag, string.format("g|%s|%s|%.2f|%.2f|%.2f|%.3f|%.2f", sg.text, sg.unit, sg.x, sg.y, sg.z, sg.size, sg.alpha), function(list)
+					local b = board(sg.x, sg.y, sg.z)
+					local col = api.type.Vec4f.new(1, 1, 1, sg.alpha)
+					writeText(list, b, sg.text, left, up, sg.size, col)
+					writeText(list, b, sg.unit, left + (glyphs.width(sg.text) + UNIT_GAP) * sg.size, up, sg.size * UNIT_SIZE, col)
+				end)
 			end
 		end
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
@@ -796,6 +806,7 @@ return function(B)
 		return bag
 	end
 
+	B.liveCamera = liveCamera
 	B.cameraBasis, B.board, B.shownSpeed, B.heightText = cameraBasis, board, shownSpeed, heightText
 	B.overlay, B.imperial = overlay, imperial
 end

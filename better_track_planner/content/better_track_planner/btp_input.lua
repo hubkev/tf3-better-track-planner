@@ -555,13 +555,15 @@ return function(B)
 		end
 		-- The signs and buttons face the camera and keep their size on the screen: when the camera has
 		-- turned, moved or zoomed, they are drawn again, at most CAMERA_PACE apart.
-		if #S.points > 0 then
+		do
 			local now = os.clock()
-			if now - (S.camAt or 0) >= CAMERA_PACE then
-				local cam = cameraBasis()
+			if S.unpaced or now - (S.camAt or 0) >= CAMERA_PACE then
+				local cam = B.liveCamera()
 				local seen = S.camSeen
-				if cam ~= nil then
-					local size = markerRadius()
+				if cam == nil then
+					S.camSeen = nil
+				else
+					local size = markerRadius(true)
 					local moved = seen == nil
 						or cam.fx * seen.fx + cam.fy * seen.fy < 0.9994
 						or math.abs(cam.sin - seen.sin) > 0.02
@@ -602,6 +604,15 @@ return function(B)
 			end
 		end
 		-- The button under the cursor lights up and explains itself.
+		-- When the mouse last moved on the ground: what takes the game long waits for it to rest.
+		do
+			local pos = cursor()
+			local last = S.cursorLast
+			if pos ~= nil and (last == nil or math.abs(pos.x - last.x) + math.abs(pos.y - last.y) > 0.3) then
+				S.cursorLast, S.movedAt = pos, os.clock()
+			end
+		end
+		F.settleCheck()
 		local over, onPoint, at
 		if not S.dragging and not S.busy then
 			at = cursor()
@@ -653,6 +664,7 @@ return function(B)
 		react.onEvent(EV_PARAM, function(_name, payload)
 			if type(payload) ~= "table" or payload.key == nil then return end
 			S.params[payload.key] = payload.value
+			B.forgetWorld()
 			bump()
 		end)
 		react.onStep(function()
@@ -663,6 +675,7 @@ return function(B)
 				pcall(function()
 					for key, value in pairs(prm.getCurrentParams() or {}) do S.params[key] = value end
 				end)
+				B.forgetWorld()
 				bump()
 			end
 			refWasActive:set(active)

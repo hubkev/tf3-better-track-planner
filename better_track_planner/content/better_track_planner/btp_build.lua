@@ -310,6 +310,8 @@ return function(B)
 		end
 		local count = #plan.edges
 		local ok, err = pcall(function()
+			-- A question to the game that still waited for the mouse to rest is asked now.
+			if S.previewVersion == S.version then B.F.settleCheck(true) end
 			local proposal, context, templateName = makeProposal(plan, false, S.preview ~= nil and S.previewVersion == S.version and S.preview.tidy == true)
 			say(string.format("build: %d edges, %d new nodes, %.0f m, max slope %.2f %%, bridge %.0f m, tunnel %.0f m, template %s",
 				#proposal.streetProposal.edgesToAdd, #proposal.streetProposal.nodesToAdd, plan.length, plan.maxSlope * 100,
@@ -326,6 +328,7 @@ return function(B)
 			redraw()
 			api.cmd.sendCommand(api.cmd.makeWorldBuildProposalCmd(proposal, context, false, true), function(data, success)
 				S.busy = false
+				B.forgetWorld()
 				if success then
 					clearPath()
 					setStatus(string.format(tr("Built: %d track segments."), count))
@@ -348,6 +351,7 @@ return function(B)
 	-- tool does, and says what they cost and what is in the way. While a waypoint is dragged, at most
 	-- every PREVIEW_PACE seconds, because a long track takes the game a moment.
 	local PREVIEW_REST, PREVIEW_MOST = 5, 2
+	local PREVIEW_HEAVY, PREVIEW_WAIT = 0.03, 0.2   -- seconds: from this cost on, and how long the mouse has rested
 	-- Seconds between two previews while the path follows the mouse. The game works on a preview in
 	-- the frames after it is handed over, the longer the longer the path; those frames are measured
 	-- (S.perf.previewCost), and the previews come so far apart that they take a fifth of the time at most.
@@ -359,7 +363,11 @@ return function(B)
 	local function refreshPreview()
 		if S.previewVersion == S.version or S.busy then return end
 		local now = os.clock()
-		if (S.dragging or leadIndex() ~= nil) and now - S.previewAt < previewPace() then return end
+		local moving = S.dragging or leadIndex() ~= nil
+		if moving and now - S.previewAt < previewPace() then return end
+		-- A preview the game takes long over comes when the mouse rests: one halt then, not one after
+		-- the other while the path is still on its way.
+		if moving and (S.perf.previewCost or 0) > PREVIEW_HEAVY and now - (S.movedAt or 0) < PREVIEW_WAIT then return end
 		S.previewVersion, S.previewAt = S.version, now
 		S.preview, S.info, S.infoKey = nil, nil, nil
 		local plan = currentPlan()
@@ -413,40 +421,37 @@ return function(B)
 		end)
 		return info
 	end
-	local function takeProposalData(id, data)
-		local info = readProposalData(id, data)
-		-- The game's preview judges the path without the build's own settings. Where a street is laid
-		-- again in parts those matter (see makeProposal), so there the path is put to the game's check
-		-- as it will be built, and that verdict counts. The game's drawing of the preview may stay red.
-		-- Where only tracks are laid again in parts (a crossing of tracks, a dock), the graph is not
-		-- tidied by default. If the game refuses the path so, it is asked again with the graph tidied,
-		-- and if it takes it then, the path is built that way.
-		if #info.messages > 0 and S.preview ~= nil and S.preview.id == id and S.preview.splits then
-			local preview = S.preview
-			local began = os.clock()
-			pcall(function()
-				local proposals = api.engine.util.proposal
-				local function ask(tidy)
-					local proposal, context = makeProposal(currentPlan(), true, tidy)
-					return readProposalData(id, proposals.makeProposalData(proposal, context))
+	-- What the game says to the path as it will be built: see takeProposalData. Returns that in
+	-- place of `info`, what the preview said.
+	local function ownCheck(id, info)
+		local preview = S.preview
+		local began = os.clock()
+		pcall(function()
+			local proposals = api.engine.util.proposal
+			local function ask(tidy)
+				local proposal, context = makeProposal(currentPlan(), true, tidy)
+				return readProposalData(id, proposals.makeProposalData(proposal, context))
+			end
+			local own = ask(false)
+			if #own.messages > 0 and not preview.splitsStreet then
+				local tidied = ask(true)
+				if #tidied.messages == 0 then
+					own = tidied
+					preview.tidy = true
 				end
-				local own = ask(false)
-				if #own.messages > 0 and not preview.splitsStreet then
-					local tidied = ask(true)
-					if #tidied.messages == 0 then
-						own = tidied
-						preview.tidy = true
-					end
-					say("tracks laid again in parts: refused as it is, with the graph tidied: " .. (#tidied.messages == 0 and "accepted" or table.concat(tidied.messages, "; ")))
-				end
-				if table.concat(own.messages, ";") ~= table.concat(info.messages, ";") then
-					say("preview says: " .. table.concat(info.messages, "; ") .. " | as it will be built: " .. (#own.messages == 0 and "accepted" or table.concat(own.messages, "; ")))
-				end
-				if own.costs == nil then own.costs = info.costs end
-				info = own
-			end)
-			B.perfDone("check", began)
-		end
+				say("tracks laid again in parts: refused as it is, with the graph tidied: " .. (#tidied.messages == 0 and "accepted" or table.concat(tidied.messages, "; ")))
+			end
+			if table.concat(own.messages, ";") ~= table.concat(info.messages, ";") then
+				say("preview says: " .. table.concat(info.messages, "; ") .. " | as it will be built: " .. (#own.messages == 0 and "accepted" or table.concat(own.messages, "; ")))
+			end
+			if own.costs == nil then own.costs = info.costs end
+			info = own
+		end)
+		B.perfDone("check", began)
+		return info
+	end
+
+	local function storeInfo(id, info)
 		local key = id .. "|" .. tostring(info.costs) .. "|" .. table.concat(info.messages, ";") .. "|" .. #info.entities
 		if key ~= S.infoKey and S.preview ~= nil and S.preview.id == id then
 			S.info, S.infoKey = info, key
@@ -460,6 +465,39 @@ return function(B)
 			end
 			redraw()
 		end
+	end
+
+	local CHECK_REST = 0.35   -- seconds the mouse has to rest before the game is asked about the path as it will be built
+	local function takeProposalData(id, data)
+		local info = readProposalData(id, data)
+		-- The game's preview judges the path without the build's own settings. Where a street is laid
+		-- again in parts those matter (see makeProposal), so there the path is put to the game's check
+		-- as it will be built, and that verdict counts. The game's drawing of the preview may stay red.
+		-- Where only tracks are laid again in parts (a crossing of tracks, a dock), the graph is not
+		-- tidied by default. If the game refuses the path so, it is asked again with the graph tidied,
+		-- and if it takes it then, the path is built that way.
+		-- That question takes the game as long as the preview itself. While the path follows the mouse
+		-- it waits until the mouse rests (F.settleCheck, from the step); a build asks it first.
+		S.checkWaiting = nil
+		if #info.messages > 0 and S.preview ~= nil and S.preview.id == id and S.preview.splits then
+			if (S.dragging or leadIndex() ~= nil) and os.clock() - (S.movedAt or 0) < CHECK_REST then
+				S.checkWaiting = { id = id, info = info }
+			else
+				info = ownCheck(id, info)
+			end
+		end
+		storeInfo(id, info)
+	end
+	F.settleCheck = function(force)
+		local w = S.checkWaiting
+		if w == nil then return end
+		if S.preview == nil or S.preview.id ~= w.id then
+			S.checkWaiting = nil
+			return
+		end
+		if not force and os.clock() - (S.movedAt or 0) < CHECK_REST then return end
+		S.checkWaiting = nil
+		storeInfo(w.id, ownCheck(w.id, w.info))
 	end
 
 	-- Looks for docks near the cursor, a few times a second.

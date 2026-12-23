@@ -450,37 +450,73 @@ return function(B)
 				end
 				return ends[id] or nil
 			end
-			local lastX, lastY
-			for _, q in ipairs(polyline) do
-				if lastX == nil or math.abs(q.x - lastX) + math.abs(q.y - lastY) > 30 then
-					lastX, lastY = q.x, q.y
-					for _, id in ipairs(api.engine.util.octree.findEntitiesInCircle(vec2(q.x, q.y), 60, api.type.ComponentType.BASE_EDGE) or {}) do
-						if not seen[id] and not skip[id] then
-							seen[id] = true
-							local edge = component(id, "BASE_EDGE")
-							if edge ~= nil and not (kind == "bridge" and edge.type == types.TUNNEL)
-								and not (kind == "tunnel" and edge.type == types.BRIDGE)
-								and not (kind == "ground" and edge.type ~= types.NORMAL) then
-								local p0, t0, p1, t1 = edgeCurve(edge)
-								local signals = {}
-								if kind == "ground" then signals = signalsOn(edge) end
-								if p0 ~= nil then
-									curves[#curves + 1] = {
-										p0 = p0, t0 = t0, p1 = p1, t1 = t1, id = id,
-										-- An edge with a stop, a sign or a waypoint on it is not laid again in parts; one
-										-- with signals is, but not right where a signal stands.
-										blocked = signals == nil and "a stop, a sign or a waypoint stands on it" or nil,
-										signals = signals,
-										n0 = kind == "ground" and endNode(edge.node0, edge) or nil,
-										n1 = kind == "ground" and endNode(edge.node1, edge) or nil,
-										what = (isTrack(edge) and "track" or "street")
-											.. (edge.type == types.TUNNEL and " tunnel" or (edge.type == types.BRIDGE and " bridge" or "")),
-									}
-								end
-							end
-						end
+			-- The world is asked by cells of CELL metres, each once (see world() in btp_core.lua): the
+			-- edges within 60 m of any place in the cell. An edge is read once for each kind as well.
+			local w = B.world()
+			local known = w.curves[kind]
+			local function record(id)
+				local rec = known[id]
+				if rec ~= nil then return rec end
+				rec = false
+				local edge = component(id, "BASE_EDGE")
+				if edge ~= nil and not (kind == "bridge" and edge.type == types.TUNNEL)
+					and not (kind == "tunnel" and edge.type == types.BRIDGE)
+					and not (kind == "ground" and edge.type ~= types.NORMAL) then
+					local p0, t0, p1, t1 = edgeCurve(edge)
+					local signals = {}
+					if kind == "ground" then signals = signalsOn(edge) end
+					if p0 ~= nil then
+						rec = {
+							p0 = p0, t0 = t0, p1 = p1, t1 = t1, id = id,
+							-- An edge with a stop, a sign or a waypoint on it is not laid again in parts; one
+							-- with signals is, but not right where a signal stands.
+							blocked = signals == nil and "a stop, a sign or a waypoint stands on it" or nil,
+							signals = signals,
+							n0 = kind == "ground" and endNode(edge.node0, edge) or nil,
+							n1 = kind == "ground" and endNode(edge.node1, edge) or nil,
+							what = (isTrack(edge) and "track" or "street")
+								.. (edge.type == types.TUNNEL and " tunnel" or (edge.type == types.BRIDGE and " bridge" or "")),
+						}
 					end
 				end
+				known[id] = rec
+				return rec
+			end
+			local CELL = 64
+			local visited = {}
+			local function visit(x, y)
+				local cx, cy = math.floor(x / CELL), math.floor(y / CELL)
+				local key = cx * 4194304 + cy
+				if visited[key] then return end
+				visited[key] = true
+				local ids = w.cells[key]
+				if ids == nil then
+					ids = {}
+					local found = api.engine.util.octree.findEntitiesInCircle(
+						vec2((cx + 0.5) * CELL, (cy + 0.5) * CELL), CELL * 0.7072 + 60, api.type.ComponentType.BASE_EDGE) or {}
+					for k, id in ipairs(found) do ids[k] = id end
+					w.cells[key] = ids
+				end
+				for _, id in ipairs(ids) do
+					if not seen[id] and not skip[id] then
+						seen[id] = true
+						local rec = record(id)
+						if rec then curves[#curves + 1] = rec end
+					end
+				end
+			end
+			local last
+			for _, q in ipairs(polyline) do
+				if last ~= nil then
+					-- also between two places of the path that lie far apart
+					local far = math.sqrt((q.x - last.x) ^ 2 + (q.y - last.y) ^ 2)
+					local steps = math.floor(far / (CELL * 0.75))
+					for k = 1, steps do
+						visit(last.x + (q.x - last.x) * k / (steps + 1), last.y + (q.y - last.y) * k / (steps + 1))
+					end
+				end
+				visit(q.x, q.y)
+				last = q
 			end
 		end)
 		if not ok then warn("search for crossed tracks failed: " .. tostring(err)) end

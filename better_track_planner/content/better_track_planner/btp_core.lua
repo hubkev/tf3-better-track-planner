@@ -188,10 +188,36 @@ return function(B)
 		return { x = v.x, y = v.y, z = v.z }
 	end
 
+	-- What is read from the world while a path is planned: the same places are asked for with every
+	-- move of the mouse, and each question to the game takes its time. The answers are kept until the
+	-- world may have changed: the tool is opened, something is built, a setting changes, or
+	-- WORLD_KEEP seconds have passed. z: terrain heights by place; cells and curves: see curvesNear.
+	local WORLD_KEEP = 20
+	local function world()
+		local w = S.world
+		local now = os.clock()
+		-- (The checks change their world between two plans without a word: there nothing is kept past a change of the path.)
+		if w == nil or now - w.at > WORLD_KEEP or w.count > 400000 or (S.unpaced and w.version ~= S.version) then
+			w = { at = now, z = {}, cells = {}, curves = { ground = {}, bridge = {}, tunnel = {} }, count = 0, version = S.version }
+			S.world = w
+		end
+		return w
+	end
+	local function forgetWorld()
+		S.world = nil
+	end
+
+	-- The height of the terrain, kept by place on a grid of a quarter of a metre.
 	local function terrainZ(x, y)
+		local w = world()
+		local key = math.floor(x * 4 + 0.5) * 4194304 + math.floor(y * 4 + 0.5)
+		local z = w.z[key]
+		if z ~= nil then return z end
 		local ok, h = pcall(function() return api.engine.terrain.getHeightAt(vec2(x, y)) end)
-		if ok and type(h) == "number" then return h end
-		return 0
+		z = ok and type(h) == "number" and h or 0
+		w.z[key] = z
+		w.count = w.count + 1
+		return z
 	end
 
 	local function cursor()
@@ -207,7 +233,10 @@ return function(B)
 	-- Size of the waypoint markers and of the click target, in metres: larger when the camera is far away.
 	-- Asked for very often while a frame is worked on, and the camera does not move within a frame:
 	-- the game is asked once per frame (S.frame counts them, see the step).
-	local function markerRadius()
+	-- The size is that of the camera as it was last drawn for (S.camSeen, see the step): signs and
+	-- buttons are then the same from one drawing to the next and their lines can be kept.
+	local function markerRadius(live)
+		if not live and S.camSeen ~= nil and S.camSeen.size ~= nil then return S.camSeen.size end
 		if S.frame ~= nil and S.radiusFrame == S.frame then return S.radius end
 		local ok, h = pcall(function() return api.gui.camera.getHeightAboveTerrain() end)
 		local r = 6
@@ -536,7 +565,7 @@ return function(B)
 	B.KEY_GUIDES = KEY_GUIDES
 	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS
 	B.SLOPES, B.SLOPE_DEFAULT, B.BRIDGE_FROM, B.TUNNEL_FROM = SLOPES, SLOPE_DEFAULT, BRIDGE_FROM, TUNNEL_FROM
-	B.perfDone = perfDone
+	B.perfDone, B.world, B.forgetWorld = perfDone, world, forgetWorld
 	B.EDGE_LENGTH, B.HINT_MAX, B.STREET_GAP, B.CAMERA_PACE = EDGE_LENGTH, HINT_MAX, STREET_GAP, CAMERA_PACE
 	B.LEAD_START, B.SIDE_ZOOM, B.FOLLOW_STEP, B.HEIGHT_STEP = LEAD_START, SIDE_ZOOM, FOLLOW_STEP, HEIGHT_STEP
 	B.HEIGHT_GRID, B.GROUND_CATCH, B.CLEAR_BRIDGE, B.CLEAR_TUNNEL = HEIGHT_GRID, GROUND_CATCH, CLEAR_BRIDGE, CLEAR_TUNNEL
