@@ -73,9 +73,10 @@ From the Mod Hub in the game, or by hand:
   between them follow it at once. Choose curve or straight at the section to change that.
 - Move the cursor onto a waypoint to get its buttons above it, in one row: remove | height
   handle (drag) | back to the ground. A right click on a waypoint removes it as well.
-- A waypoint off the ground stands on a thin stem, with a small ring on the ground under it, and
-  its height is written beside it. A waypoint on the ground shows its height only while it is
-  selected.
+- A path off the ground has a pale shadow on the ground right under it, along its whole length:
+  the gap between the two is how high it is. Each waypoint off the ground has the shadow of its
+  ring there too, with a thin line down to it, and its height is written beside it. A waypoint
+  on the ground shows its height only while it is selected.
 - Beside the middle of each section: its buttons. Click one of the first two and its choices
   open as a list, each with its name, always in the same order; the one in force lies under the
   cursor. The left one makes the section ground, bridge or tunnel; neighbouring sections

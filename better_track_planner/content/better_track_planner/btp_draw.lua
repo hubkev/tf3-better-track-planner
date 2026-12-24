@@ -32,7 +32,7 @@ return function(B)
 		label = { 1.00, 1.00, 1.00, 1.00 },
 		ink = { 0.07, 0.09, 0.13, 1.00 },
 		remove = { 1.00, 0.30, 0.25, 1.00 },
-		stem = { 1.00, 1.00, 1.00, 0.70 },
+		shadow = { 0.03, 0.04, 0.06, 0.30 },
 	}
 
 	-- One object for each colour, made once: a drawing uses each many hundred times.
@@ -508,8 +508,70 @@ return function(B)
 		return string.format("%+.1f", r)
 	end
 
+	-- The shadow of the path: how far it is off the ground shows as the gap between the path and a
+	-- dark line on the ground right under it, along the whole path, and between the ring of a
+	-- waypoint and the same ring on the ground, with a thin line that joins the two.
+	-- The shadow is pale and lies behind everything: it is drawn first and lets the ground show
+	-- through, so where it runs behind a ring or a line it does not take from them. It is whole
+	-- wherever the path is SHADOW_FROM metres or more off the ground, however the camera stands;
+	-- seen from straight above it lies under the path.
+	-- Made anew when the path, the camera's direction or zoom, or the selected waypoint changes.
+	local SHADOW_FROM = 1
+	local shadowKept
+	local function shadows(plan, line, radius, base)
+		local key = string.format("%s|%.3f|%s", tostring(keptFor), line, tostring(S.selected))
+		if shadowKept ~= nil and shadowKept.plan == plan and shadowKept.key == key then return shadowKept.list end
+		local list = {}
+		shadowKept = { plan = plan, key = key, list = list }
+		local cam = S.cam
+		local col = color("shadow")
+		for _, piece in ipairs(plan.pieces) do
+			local g0, g1 = terrainZ(piece.x0, piece.y0), terrainZ(piece.x1, piece.y1)
+			local h0, h1 = piece.z0 - g0, piece.z1 - g1
+			local dx, dy = piece.x1 - piece.x0, piece.y1 - piece.y0
+			local len = math.sqrt(dx * dx + dy * dy)
+			if len > 1e-6 and math.max(math.abs(h0), math.abs(h1)) >= SHADOW_FROM then
+				-- The part of the piece that is far enough above the ground, and the part far enough below it.
+				for sign = 1, -1, -2 do
+					local a0, a1 = sign * h0 - SHADOW_FROM, sign * h1 - SHADOW_FROM
+					local from, to
+					if a0 >= 0 and a1 >= 0 then
+						from, to = 0, 1
+					elseif a0 >= 0 then
+						from, to = 0, a0 / (a0 - a1)
+					elseif a1 >= 0 then
+						from, to = a0 / (a0 - a1), 1
+					end
+					if from ~= nil then
+						local viz = lineEdge({
+							x0 = piece.x0 + dx * from, y0 = piece.y0 + dy * from, z0 = g0 + (g1 - g0) * from,
+							x1 = piece.x0 + dx * to, y1 = piece.y0 + dy * to, z1 = g0 + (g1 - g0) * to,
+						}, col, line * 0.9)
+						if viz ~= nil then list[#list + 1] = viz end
+					end
+				end
+			end
+		end
+		-- The shadow of each ring, and the line from the waypoint to it as the eye sees it, upright on
+		-- the screen.
+		for i, p in ipairs(S.points) do
+			local docked = p.ex ~= nil and (p.side ~= nil or (isEnd(i) and p.snap ~= nil))
+			local above = (p.ex == nil or docked) and 0 or aboveGround(p)
+			if math.abs(above) >= SHADOW_FROM and seen(p.ex, p.ey, p.ez) then
+				local size = i == S.selected and radius * 1.3 or radius
+				list[#list + 1] = ringEdge(p.ex, p.ey, p.ez - above, size, col, base * 0.7)
+				local b = board(p.ex, p.ey, p.ez)
+				-- On the screen a line straight down is as long as its height times this.
+				local reach = -above * b.uz
+				local thick = base * 0.3
+				boardPlate(list, b, -thick, math.min(0, reach), thick, math.max(0, reach), col)
+			end
+		end
+		return list
+	end
+
 	-- The lines over the world: the curve coloured by slope (bridges wide, tunnels as a broken line),
-	-- a ring per waypoint, on a stem with its height beside it where it is off the ground, above the
+	-- a ring per waypoint, with its height beside it where it is off the ground, above the
 	-- selected waypoint its buttons, a small ring where a marked bridge or tunnel crosses something,
 	-- a sign with the lowest speed and the steepest slope above each section, the buttons of each
 	-- section beside it, a tick and a cross at the last waypoint to build or drop the path, small
@@ -535,6 +597,10 @@ return function(B)
 		local heights, blocks, details = {}, {}, {}
 		-- Over the game's track preview the line is only the slope marking.
 		local line = S.preview ~= nil and base * 0.6 or base
+		-- The shadow first: everything else lies over it.
+		if plan ~= nil then
+			for _, viz in ipairs(shadows(plan, line, radius, base)) do bag[#bag + 1] = viz end
+		end
 		if plan ~= nil then
 			-- The line of a path that has not changed since the last drawing is taken as it was.
 			local same = pathKept ~= nil and pathKept.plan == plan and pathKept.line == line and pathKept.limit == limit and pathKept.view == keptFor
@@ -736,18 +802,6 @@ return function(B)
 				local size = i == S.selected and radius * 1.3 or radius
 				bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size, color(name), base)
 				local above = docked and 0 or aboveGround(p)
-				-- A waypoint off the ground stands on a stem: a small ring on the ground under it, and a
-				-- line from there to the waypoint as the eye sees it, upright on the screen.
-				if math.abs(above) >= 0.25 and seen(p.ex, p.ey, p.ez) then
-					bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez - above, radius * 0.3, color("stem"), base * 0.5)
-					keep(bag, string.format("t|%.2f|%.2f|%.2f|%.2f|%.3f", p.ex, p.ey, p.ez, above, radius), function(list)
-						local b = board(p.ex, p.ey, p.ez)
-						-- On the screen a line straight down is as long as its height times this.
-						local reach = -above * b.uz
-						local thick = base * 0.35
-						boardPlate(list, b, -thick, math.min(0, reach), thick, math.max(0, reach), color("stem"))
-					end)
-				end
 				-- The height is written where it says something: off the ground, and at the selected waypoint.
 				if not docked and (i == S.selected or heightLabel(above) ~= "0") then
 					heights[#heights + 1] = {
