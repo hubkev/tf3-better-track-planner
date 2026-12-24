@@ -108,15 +108,26 @@ do
 		exports.lock(2, false); exports.lock(3, false)
 		exports.lock(1, true)
 	end
-	-- a menu lists what is in force first
+	-- a menu keeps its order, and the row of what is in force lies on the button
 	do
 		choose(3, "straight"); choose(3, "tunnel")
+		local function on(place, button)
+			return place ~= nil and near(place.x, button.x, 1e-6) and near(place.y, button.y, 1e-6) and near(place.z, button.z, 1e-6)
+		end
 		hover(3, "shape")
 		local order = exports.menuOrder()
-		check(order[1] == "straight" and order[2] == "curve", "menu: the shape in force is first in its list (" .. table.concat(order, ", ") .. ")")
+		check(order[1] == "curve" and order[2] == "straight", "menu: the shapes keep their order (" .. table.concat(order, ", ") .. ")")
+		check(on(exports.menuControls()["pick:straight"], exports.spanControls().shape3), "menu: the shape in force lies on the button")
+		check(hint() == "Straight: a straight line between the two waypoints.", "menu: it opens with that choice under the cursor (" .. hint() .. ")")
 		hover(3, "span")
 		order = exports.menuOrder()
-		check(order[1] == "tunnel" and order[2] == "ground" and order[3] == "bridge", "menu: and so is the kind (" .. table.concat(order, ", ") .. ")")
+		check(order[1] == "ground" and order[2] == "bridge" and order[3] == "tunnel", "menu: and so do the kinds (" .. table.concat(order, ", ") .. ")")
+		local m = exports.menuControls()
+		check(on(m["pick:tunnel"], exports.spanControls().span3), "menu: the kind in force lies on the button")
+		check(m["pick:ground"].z > m["pick:bridge"].z and m["pick:bridge"].z > m["pick:tunnel"].z, "menu: the others stand above it, in their order")
+		-- each row is taken where it is drawn
+		world.cursor = aim(m["pick:ground"].x, m["pick:ground"].y, m["pick:ground"].z)
+		check(hint() == "Ground: the track lies on the terrain.", "menu: the row above the button is taken as what it shows (" .. hint() .. ")")
 		exports.closeMenu()
 		choose(3, "curve"); choose(3, "ground")
 	end

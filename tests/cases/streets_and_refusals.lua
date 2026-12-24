@@ -66,6 +66,19 @@ do
 	check(#list == 1 and list[1].span == 2 and math.abs(list[1].x - 450) < 10 and near(list[1].y, 9500, 1), "faults: the thing in the way is found on the path, in the second section (" .. #list .. ")")
 	check(string.find(hint(), "! Between waypoints 2 and 3: a bridge is in the way", 1, true) ~= nil, "faults: the tooltip names the section and the reason (" .. hint() .. ")")
 	check(drawn() > before, "faults: a red sign and a red stretch are drawn (" .. before .. " / " .. drawn() .. ")")
+	do
+		-- the stretch is hatched: short red strokes across the track, none of them a wide band along it
+		local strokes, bands = 0, 0
+		for _, e in ipairs(parts(frame()).EdgeRenderable.edges) do
+			local c, g = e.colors[1], e.geometry
+			if g.straight ~= nil and near(c.x, 0.90, 1e-3) and near(c.y, 0.15, 1e-3) and near(c.w, 0.95, 1e-3) then
+				local a, b = g.straight.pos[1], g.straight.pos[2]
+				-- the path of this check runs along x: a stroke across it runs along y
+				if math.abs(b.y - a.y) > math.abs(b.x - a.x) then strokes = strokes + 1 elseif e.width > 3 then bands = bands + 1 end
+			end
+		end
+		check(strokes >= 3 and bands == 0, "faults: that stretch is hatched across the track, not a wide red line (" .. strokes .. " / " .. bands .. ")")
+	end
 	-- the slope, when the game speaks of it: at the steepest stretch
 	view = parts(frame()).ProposalViewer
 	view.onCreateProposalData({ costs = 1, errorState = { messages = { "Too Much Incline" } }, collisionInfo = { collisionEntities = {} } })

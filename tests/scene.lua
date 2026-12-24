@@ -32,6 +32,12 @@ if rawget(_G, "SCENE") then
 		exports.setShape(count, "curve")
 		world.cursor = { x = tail.x + 150, y = tail.y + 20, z = 100 }; frame()
 		world.cursor = { x = tail.x + 150 + SCENE.menu[1], y = tail.y + SCENE.menu[1], z = 100 }; frame()
+	elseif SCENE.menu ~= nil and SCENE.menu[2] == "fault" then
+		-- The game refuses the path for its slope: the steepest stretch is hatched, with its sign.
+		world.cursor = nil
+		frame()
+		parts(frame()).ProposalViewer.onCreateProposalData({ costs = 1, errorState = { messages = { "Too Much Incline" } }, collisionInfo = { collisionEntities = {} } })
+		frame()
 	elseif SCENE.menu ~= nil and SCENE.menu[2] == "lock" then
 		-- A locked section: only its lock beside it.
 		exports.lock(SCENE.menu[1], true)

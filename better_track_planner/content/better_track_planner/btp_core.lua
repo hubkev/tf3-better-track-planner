@@ -64,8 +64,10 @@ return function(B)
 	local EV_PARAM = "TrackPathPlanner.param"
 
 	-- Toolbar keys.
-	local KEY_TRACK = "tpp_track"
-	local KEY_CATENARY = "tpp_catenary"
+	-- The track type and the catenary have keys of their own since the type is chosen from the game's
+	-- list: what the game kept under the old keys (an index of three buttons) means nothing here.
+	local KEY_TRACK = "tpp_track_type"       -- the id of the track's street template
+	local KEY_CATENARY = "tpp_catenary_on"   -- 1 = with catenary, as the game's own switches count
 	local KEY_SLOPE = "tpp_slope"
 	local KEY_BRIDGE = "tpp_bridge"
 	local KEY_TUNNEL = "tpp_tunnel"
@@ -75,8 +77,10 @@ return function(B)
 	local LEVEL = 3
 	local KEY_UNDERGROUND = "undergroundMode"   -- the game's own key: its hotkey for the view finds it
 
+	-- The track types of the game itself, for where it does not list its street templates, and the
+	-- one that is chosen at first.
 	local TRACK_TYPES = { "simple", "standard", "high_speed" }
-	local TRACK_LABELS = { "Simple track", "Standard track", "High-speed track" }
+	local TRACK_FIRST = "standard"
 	-- Slider numbers are the slope limit in 1/100 %: 250 is 2.5 %. No number is as small as an index.
 	local SLOPES = { 100, 150, 200, 250, 300, 350, 400, 500, 600 }
 	local SLOPE_DEFAULT = 4
@@ -607,26 +611,110 @@ return function(B)
 		return not ok or yes
 	end
 
-	-- The track template of the toolbar choice, or the nearest simpler one that the year offers.
-	-- Results: resource name, template, index into TRACK_TYPES.
-	local function trackTemplate()
+	-- The track types on offer, as the game's own choice of a bridge or tunnel takes them: every
+	-- street template that is a track, of the game or of any mod, that the year offers. A type with
+	-- catenary is not listed by itself: it is the twin of the one without, and the switch of the
+	-- toolbar chooses between the two. Slowest first.
+	-- Each has id (the template's id), name, iconPath, speedLimit, availability, menuCategory and
+	-- carriers: plain values only, as they go to the game's list.
+	-- Second result: the index of the one that is chosen at first. Third: for the mod itself, by
+	-- id, { res (the template's resource name), template }.
+	local function trackName(id, name)
+		-- The name as the game finds the template by it: the build hands it that name.
+		local plain = tostring(name)
+		for _, candidate in ipairs({ plain, (string.gsub(plain, "^[^:]*::", "::")), "::" .. plain }) do
+			local ok, found = pcall(function() return api.res.streetTemplateRep.find(candidate) end)
+			if ok and found == id then return candidate end
+		end
+		return plain
+	end
+	-- The templates do not change while the game runs, and what the year offers changes with the
+	-- year only: both are looked up once.
+	local allTracks, tracksOf = nil, {}
+	local function trackObjects()
 		local year = api.engine.util.getYear()
-		local wanted = S.params[KEY_TRACK] or 2
-		if TRACK_TYPES[wanted] == nil then wanted = 2 end
-		local catenary = (S.params[KEY_CATENARY] or 1) == 2
-		for typeIndex = wanted, 1, -1 do
-			local base = "::/infrastructure/track/" .. TRACK_TYPES[typeIndex] .. "/" .. TRACK_TYPES[typeIndex]
-			local names = { base .. ".street_template" }
-			if catenary then table.insert(names, 1, base .. "_catenary.street_template") end
-			for _, name in ipairs(names) do
-				local id = api.res.streetTemplateRep.find(name)
-				if id ~= nil and id >= 0 then
+		if tracksOf.year == year then return tracksOf.objects, tracksOf.first, tracksOf.info end
+		if allTracks == nil then
+			allTracks = {}
+			pcall(function()
+				local track = api.type.enum.RoadType.TRACK
+				for id, name in pairs(api.res.streetTemplateRep.getAll()) do
 					local template = api.res.streetTemplateRep.get(id)
-					if availableIn(template, year) then return name, template, typeIndex end
+					local twin = template.catenaryRemove
+					if (template.roadType == track or tostring(template.roadType) == "TRACK") and (twin == nil or twin == "") then
+						allTracks[#allTracks + 1] = { id = id, res = trackName(id, name), template = template }
+					end
+				end
+			end)
+			if #allTracks == 0 then
+				-- Without the game's list: its own three types, by their names.
+				for _, kind in ipairs(TRACK_TYPES) do
+					local res = "::/infrastructure/track/" .. kind .. "/" .. kind .. ".street_template"
+					local id = api.res.streetTemplateRep.find(res)
+					if id ~= nil and id >= 0 then
+						allTracks[#allTracks + 1] = { id = id, res = res, template = api.res.streetTemplateRep.get(id) }
+					end
 				end
 			end
+			for _, entry in ipairs(allTracks) do
+				local template = entry.template
+				pcall(function() entry.speed = template.laneConfigs[1].speed end)
+				pcall(function() entry.name, entry.icon = template.description.name, template.description.icon end)
+				entry.speed, entry.name, entry.icon = entry.speed or 0, entry.name or entry.res, entry.icon or ""
+			end
+			table.sort(allTracks, function(a, b)
+				if a.speed ~= b.speed then return a.speed < b.speed end
+				return a.res < b.res
+			end)
 		end
-		error(tr("No track type is available in this year."), 0)
+		local objects, info, first = {}, {}, nil
+		for _, entry in ipairs(allTracks) do
+			if availableIn(entry.template, year) then
+				local from, to = 0, 0
+				pcall(function() from, to = entry.template.availability.yearFrom or 0, entry.template.availability.yearTo or 0 end)
+				objects[#objects + 1] = {
+					id = entry.id, name = entry.name, iconPath = entry.icon, speedLimit = entry.speed,
+					availability = { yearFrom = from, yearTo = to },
+					-- The game's list keeps its order by this: the order of this one.
+					menuCategory = { categories = { { category = "tracks", order = #objects + 1, filterCategories = {} } } },
+					carriers = { api.type.enum.Carrier.RAIL }, isAutoSelectable = true,
+				}
+				info[entry.id] = entry
+				if string.find(entry.res, "/" .. TRACK_FIRST .. ".street_template", 1, true) ~= nil then first = #objects end
+			end
+		end
+		first = first or (#objects > 0 and 1 or nil)
+		tracksOf = { year = year, objects = objects, first = first, info = info }
+		return objects, first, info
+	end
+
+	-- The track template that is built: the type chosen in the toolbar, with its catenary twin where
+	-- the switch asks for it and the year offers it. A choice that is not on offer (any more) gives
+	-- way to the one that is chosen at first.
+	-- Results: resource name, template, the type it is built as (an entry of trackObjects), and
+	-- whether that is the type the toolbar asked for.
+	local function trackTemplate()
+		local year = api.engine.util.getYear()
+		local objects, first, info = trackObjects()
+		local wanted = S.params[KEY_TRACK]
+		local chosen
+		for _, object in ipairs(objects) do
+			if object.id == wanted then chosen = object end
+		end
+		local asked = chosen ~= nil or wanted == nil
+		chosen = chosen or objects[first or 1]
+		if chosen == nil then error(tr("No track type is available in this year."), 0) end
+		local entry = info[chosen.id]
+		if (S.params[KEY_CATENARY] or 2) == 1 then
+			local res, twin
+			pcall(function()
+				res = entry.template.catenaryAdd
+				local id = res ~= nil and res ~= "" and api.res.streetTemplateRep.find(res) or -1
+				if id ~= nil and id >= 0 then twin = api.res.streetTemplateRep.get(id) end
+			end)
+			if twin ~= nil and availableIn(twin, year) then return res, twin, chosen, asked end
+		end
+		return entry.res, entry.template, chosen, asked
 	end
 
 	B.MOD, B.RECIPE, B.optional, B.react = MOD, RECIPE, optional, react
@@ -635,7 +723,7 @@ return function(B)
 	B.debugOn, B.warn, B.say, B.tr = debugOn, warn, say, tr
 	B.EV_PARAM, B.KEY_TRACK, B.KEY_CATENARY, B.KEY_SLOPE = EV_PARAM, KEY_TRACK, KEY_CATENARY, KEY_SLOPE
 	B.KEY_GUIDES = KEY_GUIDES
-	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS
+	B.KEY_BRIDGE, B.KEY_TUNNEL, B.KEY_UNDERGROUND = KEY_BRIDGE, KEY_TUNNEL, KEY_UNDERGROUND
 	B.SLOPES, B.SLOPE_DEFAULT, B.BRIDGE_FROM, B.TUNNEL_FROM = SLOPES, SLOPE_DEFAULT, BRIDGE_FROM, TUNNEL_FROM
 	B.perfDone, B.world, B.forgetWorld = perfDone, world, forgetWorld
 	B.EDGE_LENGTH, B.HINT_MAX, B.STREET_GAP, B.CAMERA_PACE = EDGE_LENGTH, HINT_MAX, STREET_GAP, CAMERA_PACE
@@ -651,4 +739,5 @@ return function(B)
 	B.edgeCurve, B.signalsOn, B.dockAt, B.trackNodesNear = edgeCurve, signalsOn, dockAt, trackNodesNear
 	B.LEVEL = LEVEL
 	B.structureObjects, B.structureId, B.trackTemplate = structureObjects, structureId, trackTemplate
+	B.trackObjects = trackObjects
 end

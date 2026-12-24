@@ -8,7 +8,7 @@ return function(B)
 	local RECIPE, react, builtin, constructionUi = B.RECIPE, B.react, B.builtin, B.constructionUi
 	local F, warn = B.F, B.warn
 	local say, tr, EV_PARAM, KEY_TRACK = B.say, B.tr, B.EV_PARAM, B.KEY_TRACK
-	local KEY_UNDERGROUND, TRACK_LABELS, CAMERA_PACE, LEAD_START = B.KEY_UNDERGROUND, B.TRACK_LABELS, B.CAMERA_PACE, B.LEAD_START
+	local KEY_UNDERGROUND, CAMERA_PACE, LEAD_START = B.KEY_UNDERGROUND, B.CAMERA_PACE, B.LEAD_START
 	local HEIGHT_GRID, GROUND_CATCH, CLEAR_BRIDGE, PICK_ANGLE = B.HEIGHT_GRID, B.GROUND_CATCH, B.CLEAR_BRIDGE, B.PICK_ANGLE
 	local CLICK_MAX_PX, BUILD_TIMEOUT, S, redraw = B.CLICK_MAX_PX, B.BUILD_TIMEOUT, B.S, B.redraw
 	local bump, setStatus, vec3, cursor = B.bump, B.setStatus, B.vec3, B.cursor
@@ -169,9 +169,9 @@ return function(B)
 			if plan.bridgeLength > 0 or plan.tunnelLength > 0 then
 				lines[#lines + 1] = string.format(tr("Bridge %.0f m | Tunnel %.0f m"), plan.bridgeLength, plan.tunnelLength)
 			end
-			local okType, _, template, used = pcall(trackTemplate)
-			if okType and used ~= (S.params[KEY_TRACK] or 2) then
-				lines[#lines + 1] = string.format(tr("Built as %s: the chosen track type is not available yet."), tr(TRACK_LABELS[used]))
+			local okType, _, template, used, asked = pcall(trackTemplate)
+			if okType and not asked then
+				lines[#lines + 1] = string.format(tr("Built as %s: the chosen track type is not available."), tostring(used.name))
 			end
 			if plan.minRadius < 2000 then
 				local least

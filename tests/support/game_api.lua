@@ -110,18 +110,39 @@ rawset(_G, "api", {
 		},
 	},
 	res = {
-		streetTemplateRep = {
-			find = function(name)
-				if name == "::/infrastructure/track/standard/standard.street_template" then return 1 end
-				if name == "::/infrastructure/track/standard/standard_catenary.street_template" then return 2 end
-				if name == "::/infrastructure/track/simple/simple.street_template" then return 3 end
-				return -1
-			end,
-			get = function(id)
-				return { streetStyle = "style" .. id, laneConfigs = { { speed = 100 / 3.6 } }, trackDistance = 5, minCurveRadius = 40,
-					availability = { yearFrom = id == 2 and 1930 or 0, yearTo = 0 } }
-			end,
-		},
+		-- The game's street templates: three track types, the catenary twin of one of them, a street,
+		-- and a track of another mod. The game lists them without the "::" its names start with.
+		streetTemplateRep = (function()
+			local track = "/infrastructure/track/"
+			local list = {
+				[1] = { name = track .. "standard/standard.street_template", title = "Standard track", speed = 100, from = 0, add = "::" .. track .. "standard/standard_catenary.street_template" },
+				[2] = { name = track .. "standard/standard_catenary.street_template", title = "Standard track with catenary", speed = 100, from = 1930, remove = "::" .. track .. "standard/standard.street_template" },
+				[3] = { name = track .. "simple/simple.street_template", title = "Simple track", speed = 60, from = 0 },
+				[4] = { name = track .. "high_speed/high_speed.street_template", title = "High-speed track", speed = 200, from = 1960 },
+				[5] = { name = "/infrastructure/street/town_small.street_template", title = "Small street", speed = 50, from = 0, street = true },
+				[6] = { name = "other_mod/narrow.street_template", title = "Narrow gauge", speed = 40, from = 0 },
+			}
+			return {
+				getAll = function()
+					local out = {}
+					for id, entry in pairs(list) do out[id] = entry.name end
+					return out
+				end,
+				find = function(name)
+					for id, entry in pairs(list) do
+						if name == "::" .. entry.name then return id end
+					end
+					return -1
+				end,
+				get = function(id)
+					local entry = list[id]
+					return { streetStyle = "style" .. id, laneConfigs = { { speed = entry.speed / 3.6 } }, trackDistance = 5, minCurveRadius = 40,
+						roadType = entry.street and 0 or 1, catenaryAdd = entry.add, catenaryRemove = entry.remove,
+						description = { name = entry.title, icon = "::" .. entry.name .. ".tga" },
+						availability = { yearFrom = entry.from, yearTo = 0 } }
+				end,
+			}
+		end)(),
 		bridgeTypeRep = { kind = "bridge", get = function(id) return { speedLimit = id == 1 and 90 / 3.6 or 60 / 3.6 } end },
 		tunnelTypeRep = { kind = "tunnel" },
 	},

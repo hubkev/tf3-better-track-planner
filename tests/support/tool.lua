@@ -34,7 +34,7 @@ local actionFn, aborted
 local param = {
 	isActive = true,
 	setActionFn = function(fn) actionFn = fn end,
-	getCurrentParams = function() return { tpp_track = 2, tpp_catenary = 2, tpp_slope = 250, tpp_bridge_from = 3, tpp_bridge = 1, tpp_tunnel = 3, tpp_preview = 1 } end,
+	getCurrentParams = function() return { tpp_track_type = 1, tpp_catenary_on = 1, tpp_slope = 250, tpp_bridge_from = 3, tpp_bridge = 1, tpp_tunnel = 3, tpp_preview = 1 } end,
 	-- in the game "abort" closes nothing: the tool is closed by emptying the tool stack
 	abort = function() end,
 	gameCtx = { toolStack = { get = function() return { getApi = function() return {

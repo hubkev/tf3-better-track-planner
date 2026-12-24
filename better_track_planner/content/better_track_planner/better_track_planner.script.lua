@@ -34,7 +34,7 @@ local function make()
 	local MOD, constructionUi, menuCategoryUtil = B.MOD, B.constructionUi, B.menuCategoryUtil
 	local F, warn, tr, EV_PARAM = B.F, B.warn, B.tr, B.EV_PARAM
 	local KEY_TRACK, KEY_CATENARY, KEY_SLOPE, KEY_BRIDGE = B.KEY_TRACK, B.KEY_CATENARY, B.KEY_SLOPE, B.KEY_BRIDGE
-	local KEY_TUNNEL, KEY_UNDERGROUND, TRACK_LABELS, SLOPES = B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.TRACK_LABELS, B.SLOPES
+	local KEY_TUNNEL, KEY_UNDERGROUND, SLOPES = B.KEY_TUNNEL, B.KEY_UNDERGROUND, B.SLOPES
 	local SLOPE_DEFAULT, S, structureObjects, leadIndex = B.SLOPE_DEFAULT, B.S, B.structureObjects, B.leadIndex
 	local dropLead, controlsAt, spanControlsAt, menuControlsAt = B.dropLead, B.controlsAt, B.spanControlsAt, B.menuControlsAt
 	local pathControlsAt, removePoint, clearPath, changeHeight = B.pathControlsAt, B.removePoint, B.clearPath, B.changeHeight
@@ -97,8 +97,9 @@ local function make()
 		return layers[key] or nil
 	end
 
-	local function choice(key, name, tooltip, values, default, uiType)
+	local function choice(group, key, name, tooltip, values, default, uiType)
 		return {
+			group = group,
 			key = key,
 			name = name,
 			tooltip = tooltip,
@@ -118,17 +119,18 @@ local function make()
 
 	-- The bridge or tunnel choice as the game's track tool shows it: icons that open a list of the
 	-- types the year offers, with "none" first. Its value is the id of the type, -1 for none.
-	local function structure(key, rep, kind, tooltip)
+	-- The track type is chosen the same way, in the same row: `objectsFn` gives its list.
+	local function structure(key, rep, kind, tooltip, objectsFn)
 		return {
 			group = "resources",
 			key = key,
 			tooltip = tooltip,
-			defaultIndex = 2,
+			defaultIndex = objectsFn ~= nil and 1 or 2,
 			yearFrom = 0,
 			yearTo = 0,
 			location = api.type.enum.ScriptParamLocation.Toolbar,
 			hideLabel = true,
-			getFilterObjectsFn = function()
+			getFilterObjectsFn = objectsFn or function()
 				local objects, best = structureObjects(rep, kind)
 				return objects or {}, best
 			end,
@@ -144,32 +146,38 @@ local function make()
 
 	local function getDefinition(constructionDefinition)
 		local types = api.type.enum.ScriptParamType
-		local trackLabels, slopeLabels = {}, {}
-		for i, text in ipairs(TRACK_LABELS) do trackLabels[i] = tr(text) end
+		local slopeLabels = {}
 		for i, v in ipairs(SLOPES) do slopeLabels[i] = string.format("%.1f %%", v / 100) end
+		-- Every switch reads "Yes | No", 1 = on, as in the game's own tools.
+		local yesNo = { tr("Yes"), tr("No") }
+		-- The track: whether it carries catenary.
+		local TRACK, VIEW = "tpp_group_track", KEY_UNDERGROUND
+		local params = {
+			choice(TRACK, KEY_CATENARY, tr("Catenary"), tr("Build the track with catenary, where the year offers it."),
+				yesNo, 2, types.Button),
+		}
 
-		local slope = choice(KEY_SLOPE, tr("Slope limit"),
+		-- What the tool shows: the slope marking, the guides, and the game's own underground view.
+		local slope = choice(VIEW, KEY_SLOPE, tr("Slope limit"),
 			tr("The slope marking is green up to three quarters of this slope, yellow up to it, and red above it. It does not stop the build."),
 			slopeLabels, SLOPE_DEFAULT, types.Slider)
 		slope.numbers = SLOPES
-
-		local params = {
-			choice(KEY_TRACK, tr("Track type"), tr("The track that is built. A type that the year does not offer yet is replaced by the next simpler one."),
-				trackLabels, 2, types.Button),
-			choice(KEY_CATENARY, tr("Catenary"), tr("Build the track with catenary, where the year offers it."),
-				{ tr("No"), tr("Yes") }, 1, types.Button),
-			slope,
-		}
-		-- 1 = on, as in the game's own tools.
-		local underground = choice(KEY_UNDERGROUND, tr("Underground"), tr("Underground view: the ground turns see-through and tunnels show."),
-			{ tr("Yes"), tr("No") }, 2, types.Button)
-		underground.group = KEY_UNDERGROUND
+		params[#params + 1] = slope
+		params[#params + 1] = choice(VIEW, B.KEY_GUIDES, tr("Guides"),
+			tr("While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows."),
+			yesNo, 1, types.Button)
+		local underground = choice(VIEW, KEY_UNDERGROUND, tr("Underground"), tr("Underground view: the ground turns see-through and tunnels show."),
+			yesNo, 2, types.Button)
 		underground.stepValueFn = function(value) return (value % 2) + 1 end
 		pcall(function() underground.displayMode = api.type.enum.ScriptParamDisplayMode.Horizontal end)
 		params[#params + 1] = underground
-		params[#params + 1] = choice(B.KEY_GUIDES, tr("Guides"),
-			tr("While drawing: lines and arcs from the last waypoint that the next one snaps to. The arcs carry the speed their curve allows."),
-			{ tr("Yes"), tr("No") }, 1, types.Button)
+
+		-- What is built, in one row of the game's own pictures: the track type, and the bridge and the
+		-- tunnel that are used when needed.
+		params[#params + 1] = structure(KEY_TRACK, nil, nil, tr("The track type that is built."), function()
+			local objects, first = B.trackObjects()
+			return objects, first
+		end)
 		-- Without the game's list of types the tool takes the first bridge and tunnel by itself.
 		if menuCategoryUtil ~= nil then
 			params[#params + 1] = structure(KEY_BRIDGE, api.res.bridgeTypeRep, "Bridge", tr("Use this bridge type when needed."))

@@ -1,8 +1,9 @@
 """Draws the overlay lines of the test scene to a PNG, to judge signs and icons without the game.
 
 Needs Python 3, lupa and Pillow. Usage:
-  python tests/render.py <mod folder> <out.png> <eye x y z> <look x y z> [<section> span|shape]
-The last two open the menu of a button of that section.
+  python tests/render.py <mod folder> <out.png> <eye x y z> <look x y z> [<number> <scene>]
+The last two choose what the scene shows: "2 span" or "2 shape" open the menu of a button of that
+section; "40 guides", "0 lead", "2 lock" and "0 fault" are the others.
 Example: python tests/render.py better_track_planner out.png 150 8930 170 150 9030 109
 """
 import sys, math, importlib, os

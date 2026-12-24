@@ -41,6 +41,9 @@ From the Mod Hub in the game, or by hand:
 
 ## Use
 
+- **Toolbar**, in groups. The track: catenary. The view: slope limit, guides, underground. Below
+  them one row of the game's own pictures: the track type, and the bridge and the tunnel that are
+  used when needed. The track types are those the year offers, also those of other mods.
 - Click on the ground: set a waypoint. Click on the path: insert one. Drag: move it.
 - While you draw, the path runs on to the cursor and shows where the next click takes it.
   Right click in the open: stop drawing. The path stays, and nothing follows the cursor while
@@ -70,8 +73,12 @@ From the Mod Hub in the game, or by hand:
   between them follow it at once. Choose curve or straight at the section to change that.
 - Move the cursor onto a waypoint to get its buttons above it, in one row: remove | height
   handle (drag) | back to the ground. A right click on a waypoint removes it as well.
-- Beside the middle of each section: its two buttons. Click one and its choices
-  open as a list, each with its name. The left one makes the section ground, bridge or tunnel; neighbouring sections
+- A waypoint off the ground stands on a thin stem, with a small ring on the ground under it, and
+  its height is written beside it. A waypoint on the ground shows its height only while it is
+  selected.
+- Beside the middle of each section: its buttons. Click one of the first two and its choices
+  open as a list, each with its name, always in the same order; the one in force lies under the
+  cursor. The left one makes the section ground, bridge or tunnel; neighbouring sections
   of one kind are one bridge or tunnel. The right one makes it a curve or straight.
   A path that starts on a bridge or in a tunnel begins as one: its first section takes the kind of
   the track it starts from, until you choose another. While it is a bridge or a tunnel, the next waypoint
@@ -96,12 +103,16 @@ From the Mod Hub in the game, or by hand:
   (`makeProposalData`) with the build's settings and goes by that; the preview's own drawing
   may then stay red though the path can be built.
 - Hold the cursor on a button to read what it does.
-- Where the game refuses the path, a red sign with "!" stands on it and that stretch is red.
+- Where the game refuses the path, a red sign with "!" stands on it and that stretch is hatched
+  with short red strokes across the track: red on the line itself is a slope.
   The text at the cursor names the section and the reason: what is in the way, a curve too
   tight, the steepest stretch. The game itself names no place; where the mod cannot find
   one, it shows only what the game says.
 - Rings on existing tracks: start or end there to join them.
 - Path colour: green / yellow / red by slope.
+- Signs and buttons are white on dark. A colour says that something is not as it is by default:
+  the slope on a sign in yellow or red, a button filled for a bridge, a tunnel, a straight or a
+  lock. The one green button builds; the two red pictures take something away.
 - Tick at the last waypoint: build everything. Cross: drop the path.
 - If the game refuses the build, nothing is built and the path stays.
 
@@ -190,6 +201,9 @@ and no path, and must not rely on another file.
 ```
 python tests/render.py better_track_planner out/overlay.png 150 8930 170 150 9030 109
 ```
+
+Two more arguments choose what the scene shows: `2 span` or `2 shape` (the open menu of that
+section), `40 guides`, `0 lead`, `2 lock`, `0 fault`.
 
 The stub is a model of the game, not the game: what passes here still has to be tried in it.
 

@@ -192,22 +192,16 @@ return function(B)
 		local menu = S.menu
 		local p = menu and S.points[menu.index]
 		if p == nil or not hasSection(menu.index) then return nil end
-		-- What is in force comes first: the menu opens on its button, which shows just that.
-		local function first(choices, current)
-			local out = { current }
-			for _, name in ipairs(choices) do
-				if name ~= current then out[#out + 1] = name end
-			end
-			return out, current
-		end
-		if menu.what == "kind" then return first({ "ground", "bridge", "tunnel" }, p.seg or "ground") end
+		-- Always in the same order, so each choice is found where it was the last time.
+		if menu.what == "kind" then return { "ground", "bridge", "tunnel" }, p.seg or "ground" end
 		local choices = { "curve", "straight" }
 		-- Following a track is only on offer where the section can.
 		if p.follow or canFollow(menu.index) then choices[3] = "parallel" end
-		return first(choices, p.follow and "parallel" or (p.straight and "straight" or "curve"))
+		return choices, p.follow and "parallel" or (p.straight and "straight" or "curve")
 	end
-	-- The open menu as it stands on the screen: a list that starts on the button and runs downwards,
-	-- one row for each choice with its picture and its name.
+	-- The open menu as it stands on the screen: a list with one row for each choice, its picture and
+	-- its name. The row of the choice in force lies on the button, the others above and below it:
+	-- the menu opens under the cursor on what the button showed.
 	-- { b (the board it is on), choices, current, labels, half (half a picture), row (height of a
 	-- row), text (height of a digit of the writing), left, right, top, bottom (its edges on the board) }.
 	-- Where the pictures of the open menu's choices are: { ["pick:bridge"] = place, ... }, their names
@@ -218,7 +212,7 @@ return function(B)
 		local b = layout.b
 		local out = {}
 		for k, name in ipairs(layout.choices) do
-			local v = -(k - 1) * layout.row
+			local v = layout.shift - (k - 1) * layout.row
 			out[PICK .. name] = { x = b.x + b.ux * v, y = b.y + b.uy * v, z = b.z + b.uz * v }
 		end
 		return out, layout.choices, layout.current
@@ -238,7 +232,7 @@ return function(B)
 		local px, py, pz = ray.ox + ray.dx * t - b.x, ray.oy + ray.dy * t - b.y, ray.oz + ray.dz * t - b.z
 		local u, v = px * b.rx + py * b.ry, px * b.ux + py * b.uy + pz * b.uz
 		if u < layout.left or u > layout.right or v > layout.top or v < layout.bottom then return nil end
-		local k = math.floor(-v / layout.row + 0.5) + 1
+		local k = math.floor((layout.shift - v) / layout.row + 0.5) + 1
 		if k < 1 then k = 1 elseif k > #layout.choices then k = #layout.choices end
 		return PICK .. layout.choices[k]
 	end

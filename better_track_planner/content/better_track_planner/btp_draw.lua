@@ -15,6 +15,9 @@ return function(B)
 
 	-- ---------------------------------------------------------------- world layer
 
+	-- Colour says one thing each. On the line: the slope, green, yellow or red. On a sign or a button:
+	-- that something is not as it is by default (a slope over the limit, a bridge, a tunnel, a straight,
+	-- a lock) or the one thing that builds. Everything else is white on dark.
 	local COLORS = {
 		green = { 0.20, 0.80, 0.35, 0.95 },
 		yellow = { 1.00, 0.80, 0.10, 0.95 },
@@ -25,17 +28,11 @@ return function(B)
 		hint = { 0.10, 0.90, 0.90, 0.55 },
 		bridge = { 1.00, 0.55, 0.10, 1.00 },
 		tunnel = { 0.70, 0.45, 1.00, 1.00 },
-		ground = { 0.72, 0.86, 0.66, 1.00 },
 		crossing = { 1.00, 0.92, 0.30, 1.00 },
-		shape = { 0.55, 0.85, 1.00, 1.00 },
 		label = { 1.00, 1.00, 1.00, 1.00 },
 		ink = { 0.07, 0.09, 0.13, 1.00 },
-		reset = { 1.00, 1.00, 1.00, 1.00 },
-		build = { 0.25, 0.90, 0.40, 1.00 },
-		cancel = { 1.00, 0.30, 0.25, 1.00 },
 		remove = { 1.00, 0.30, 0.25, 1.00 },
-		lock = { 1.00, 0.85, 0.30, 1.00 },
-		speed = { 0.55, 0.85, 1.00, 1.00 },
+		stem = { 1.00, 1.00, 1.00, 0.70 },
 	}
 
 	-- One object for each colour, made once: a drawing uses each many hundred times.
@@ -187,9 +184,15 @@ return function(B)
 			widest = math.max(widest, glyphs.width(names[name]) * layout.text)
 		end
 		local pad = half * 0.2
-		layout.left, layout.top = -half - pad, half + pad
+		-- The choices keep their order. The list is moved so that the one in force lies on the button:
+		-- `shift` is how far its first row stands above the button.
+		layout.shift = 0
+		for k, name in ipairs(choices) do
+			if name == current then layout.shift = (k - 1) * layout.row end
+		end
+		layout.left, layout.top = -half - pad, layout.shift + half + pad
 		layout.right = half + half * 0.45 + widest + half * 0.5
-		layout.bottom = -(#choices - 1) * layout.row - half - pad
+		layout.bottom = layout.shift - (#choices - 1) * layout.row - half - pad
 		return layout
 	end
 
@@ -227,11 +230,10 @@ return function(B)
 	local PLATES = {
 		-- Signs let the ground show through, as the signs of the game's own tools do. Buttons a little less.
 		dark = { 0.07, 0.09, 0.13, SIGN_ALPHA },
+		faint = { 0.07, 0.09, 0.13, 0.45 },
 		panel = { 0.07, 0.09, 0.13, BUTTON_ALPHA },
 		menu = { 0.03, 0.04, 0.06, 0.92 },
 		lit = { 0.26, 0.34, 0.46, 0.95 },
-		speed = { 0.14, 0.36, 0.62, SIGN_ALPHA },
-		green = { 0.08, 0.42, 0.18, SIGN_ALPHA },
 		yellow = { 0.66, 0.48, 0.04, SIGN_ALPHA },
 		red = { 0.66, 0.10, 0.10, SIGN_ALPHA },
 		bridge = { 0.85, 0.42, 0.04, BUTTON_ALPHA },
@@ -445,8 +447,9 @@ return function(B)
 		end
 	end
 
-	-- A button: a square plate with its picture. Switched on, the plate has the button's colour and the
-	-- picture is white; otherwise the plate is dark, with picture and frame in the button's colour.
+	-- A button: a square plate with its picture. Switched on, the plate has the button's colour;
+	-- otherwise it is dark. The picture is white, and red on the two buttons that take something away.
+	local TAKES_AWAY = { remove = true, cancel = true }
 	local function buttonEdges(bag, kind, at, on, radius, tint, taken, name)
 		if not seen(at.x, at.y, at.z) then return end
 		local half = radius * 0.95
@@ -462,16 +465,9 @@ return function(B)
 				boardPlate(list, b, -rim, -half, -half, half, white)
 				boardPlate(list, b, half, -half, rim, half, white)
 			end
-			local col = color(tint == "white" and "selected" or tint or kind)
 			boardPlate(list, b, -half, -half, half, half, plateColor(on and (tint or kind) or "panel"))
-			if not on then
-				local frame = radius * 0.1
-				boardPlate(list, b, -half, half - frame, half, half, col)
-				boardPlate(list, b, -half, -half, half, -half + frame, col)
-				boardPlate(list, b, -half, -half + frame, -half + frame, half - frame, col)
-				boardPlate(list, b, half - frame, -half + frame, half, half - frame, col)
-			end
-			local ink = on and color(tint == "white" and "ink" or "label") or col
+			local ink = color("label")
+			if on and tint == "white" then ink = color("ink") elseif not on and TAKES_AWAY[kind] then ink = color("remove") end
 			-- The picture is filled columns: see tp_glyphs.lua.
 			local icon = glyphs.icons[kind]
 			local k = half * 0.74
@@ -513,13 +509,11 @@ return function(B)
 	end
 
 	-- The lines over the world: the curve coloured by slope (bridges wide, tunnels as a broken line),
-	-- a ring per waypoint with a sign of its height above the ground beside it, a second ring on the
-	-- waypoints that start or end a bridge or tunnel, above the selected waypoint the buttons for its
-	-- height (middle), bridge (left), tunnel (right) and giving up its height, a small ring where a
-	-- marked bridge or tunnel crosses something, a blue sign with the speed limit above each stretch,
-	-- a sign with the steepest slope between each two waypoints, a tick and a cross at the last
-	-- waypoint to build or drop the path, small rings on the track nodes near the cursor, and a ring
-	-- where the cursor would dock.
+	-- a ring per waypoint, on a stem with its height beside it where it is off the ground, above the
+	-- selected waypoint its buttons, a small ring where a marked bridge or tunnel crosses something,
+	-- a sign with the lowest speed and the steepest slope above each section, the buttons of each
+	-- section beside it, a tick and a cross at the last waypoint to build or drop the path, small
+	-- rings on the track nodes near the cursor, and a ring where the cursor would dock.
 	local function overlay()
 		-- Heights on the signs: metres in steps of a half, or whole feet.
 		local feet = imperial()
@@ -566,17 +560,35 @@ return function(B)
 				local name = c.short > 0 and "red" or (c.kind == "tunnel" and "tunnel" or "bridge")
 				bag[#bag + 1] = ringEdge(c.x, c.y, c.need, radius * 0.4, color(name), base * 0.6)
 			end
-			-- Where the game refuses the path: that edge of it in red, and a red sign above the place.
+			-- Where the game refuses the path: that edge of it hatched in red, and a red sign above the place.
 			local marked = {}
 			for _, fault in ipairs(faults()) do
 				marked[fault.edge] = true
 				heights[#heights + 1] = { text = "!", x = fault.x, y = fault.y, z = fault.z, size = radius * 1.1, plate = "red", up = radius * 1.4 }
 			end
+			-- Red on the line is a slope. What the game refuses is hatched: short red strokes across the
+			-- track, one after the other along that stretch.
 			if next(marked) ~= nil then
+				local step, reach, left = radius * 0.9, radius * 0.85, 0
 				for _, piece in ipairs(plan.pieces) do
 					if marked[piece.edge] then
-						local viz = lineEdge(piece, color("red"), line * 3)
-						if viz ~= nil then bag[#bag + 1] = viz end
+						local dx, dy = piece.x1 - piece.x0, piece.y1 - piece.y0
+						local len = math.sqrt(dx * dx + dy * dy)
+						if len > 1e-6 then
+							local nx, ny = -dy / len * reach, dx / len * reach
+							local s = left
+							while s <= len do
+								local t = s / len
+								local x, y, z = piece.x0 + dx * t, piece.y0 + dy * t, piece.z0 + (piece.z1 - piece.z0) * t
+								if seen(x, y, z) then
+									keepLine(bag, { x0 = x - nx, y0 = y - ny, z0 = z, x1 = x + nx, y1 = y + ny, z1 = z }, "red", color("red"), base * 0.6)
+								end
+								s = s + step
+							end
+							left = s - len
+						end
+					else
+						left = 0
 					end
 				end
 			end
@@ -590,9 +602,10 @@ return function(B)
 				bag[#bag + 1] = ringEdge(c.x, c.y, c.z, radius * 0.55, color("crossing"), base * 0.6)
 			end
 			-- Each section has one sign above its middle, as the game's own track tool has: its lowest
-			-- speed, and right under it its steepest slope in the colour of the marking.
+			-- speed, and right under it its steepest slope, in the colour of the marking where that is
+			-- yellow or red.
 			-- Closer in, where there is room for them, the stretches of a section that differ in speed
-			-- carry small signs of their own, the slowest first: from far away only the one sign shows.
+			-- carry small, pale signs of their own, the slowest first: from far away only the one sign shows.
 			local slowest, stretches = {}, {}
 			for _, edge in ipairs(plan.edges) do
 				if edge.speed ~= nil and edge.span ~= nil then
@@ -641,7 +654,7 @@ return function(B)
 						shownIn[st.span] = known
 						local value, unit = shownSpeed(st.kmh)
 						details[#details + 1] = {
-							text = tostring(value), unit = unit, x = x, y = y, z = z, size = radius * 0.6, plate = "speed",
+							text = tostring(value), unit = unit, x = x, y = y, z = z, size = radius * 0.55, plate = "faint",
 							up = radius * 0.6, optional = true,
 						}
 					end
@@ -652,9 +665,11 @@ return function(B)
 				local slow = sl.span ~= nil and slowest[sl.span] or nil
 				if slow ~= nil then
 					local value, unit = shownSpeed(math.floor(slow.least * 3.6 + 0.5))
-					rows[#rows + 1] = { text = tostring(value), unit = unit, plate = "speed" }
+					rows[#rows + 1] = { text = tostring(value), unit = unit, plate = "dark" }
 				end
-				rows[#rows + 1] = { text = string.format("%.1f%%", sl.slope * 100), plate = geo.slopeClass(sl.slope, limit) }
+				-- The line has the colour of its slope already: the sign takes it only over the green.
+				local class = geo.slopeClass(sl.slope, limit)
+				rows[#rows + 1] = { text = string.format("%.1f%%", sl.slope * 100), plate = class == "green" and "dark" or class }
 				-- A section too short on the screen for its sign has none: closer in it has.
 				if sl.length >= radius * B.SIGN_ROOM then
 					blocks[#blocks + 1] = { rows = rows, x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85, up = radius * 0.8 }
@@ -720,9 +735,23 @@ return function(B)
 				if i == S.selected then name = "selected" elseif docked then name = "docked" end
 				local size = i == S.selected and radius * 1.3 or radius
 				bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez, size, color(name), base)
-				if not docked then
+				local above = docked and 0 or aboveGround(p)
+				-- A waypoint off the ground stands on a stem: a small ring on the ground under it, and a
+				-- line from there to the waypoint as the eye sees it, upright on the screen.
+				if math.abs(above) >= 0.25 and seen(p.ex, p.ey, p.ez) then
+					bag[#bag + 1] = ringEdge(p.ex, p.ey, p.ez - above, radius * 0.3, color("stem"), base * 0.5)
+					keep(bag, string.format("t|%.2f|%.2f|%.2f|%.2f|%.3f", p.ex, p.ey, p.ez, above, radius), function(list)
+						local b = board(p.ex, p.ey, p.ez)
+						-- On the screen a line straight down is as long as its height times this.
+						local reach = -above * b.uz
+						local thick = base * 0.35
+						boardPlate(list, b, -thick, math.min(0, reach), thick, math.max(0, reach), color("stem"))
+					end)
+				end
+				-- The height is written where it says something: off the ground, and at the selected waypoint.
+				if not docked and (i == S.selected or heightLabel(above) ~= "0") then
 					heights[#heights + 1] = {
-						text = heightLabel(aboveGround(p)), unit = heightUnit, x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
+						text = heightLabel(above), unit = heightUnit, x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
 						left = size * 1.5, up = -radius * 0.4,
 					}
 				end
@@ -794,14 +823,15 @@ return function(B)
 			end
 		end
 		for _, viz in ipairs(buttons) do bag[#bag + 1] = viz end
-		-- The open menu over everything: a list of its choices, each with its picture and its name. The
-		-- one in force has its colour, the one under the cursor is lit.
+		-- The open menu over everything: a list of its choices, always in the same order, each with its
+		-- picture and its name. The one in force has its colour and lies on the button, the one under
+		-- the cursor is lit.
 		local layout = F.menuLayout()
 		if layout ~= nil then
 			local b = layout.b
 			boardPlate(bag, b, layout.left, layout.bottom, layout.right, layout.top, plateColor("menu"))
 			for k, name in ipairs(layout.choices) do
-				local v = -(k - 1) * layout.row
+				local v = layout.shift - (k - 1) * layout.row
 				if S.over == PICK .. name then
 					boardPlate(bag, b, layout.left, v - layout.row / 2, layout.right, v + layout.row / 2, plateColor("lit"))
 				end

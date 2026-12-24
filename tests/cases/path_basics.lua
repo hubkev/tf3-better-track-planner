@@ -142,9 +142,45 @@ byKey.tpp_bridge.onChangeFn(-1)
 check(string.find(details(frame()), "Bridge", 1, true) == nil, "no bridge chosen: the raised part stays a dam")
 byKey.tpp_bridge.onChangeFn(1)
 world.year = 1900
-byKey.tpp_track.onChangeFn(3)
-check(string.find(details(frame()), "Built as Standard track", 1, true) ~= nil, "track type: the tooltip names the type that the year allows")
-byKey.tpp_track.onChangeFn(2)
+-- the track type is chosen from the game's own list, in the row of the bridge and the tunnel
+do
+	local objects, first = byKey.tpp_track_type.getFilterObjectsFn()
+	local names = {}
+	for k, object in ipairs(objects) do names[k] = object.name end
+	check(table.concat(names, ",") == "Narrow gauge,Simple track,Standard track",
+		"track choice: every track type of the year, slowest first, no street and no catenary twin (" .. table.concat(names, ",") .. ")")
+	check(objects[first].id == 1, "track choice: the standard track is chosen at first")
+	check(objects[1].iconPath == "::other_mod/narrow.street_template.tga" and math.abs(objects[1].speedLimit - 40 / 3.6) < 1e-9,
+		"track choice: each with the game's picture and its speed")
+	for _, object in ipairs(objects) do
+		for key, value in pairs(object) do
+			check(type(value) ~= "userdata" and type(value) ~= "function", "track choice: " .. object.name .. "." .. key .. " is a plain value")
+		end
+		check(#object.menuCategory.categories[1].filterCategories == 0 and object.availability.yearTo == 0, "track choice: " .. object.name .. " has what the game's list reads")
+	end
+	check(byKey.tpp_track_type.group == "resources" and byKey.tpp_bridge.group == "resources" and byKey.tpp_tunnel.group == "resources"
+		and byKey.tpp_track_type.hideLabel == true, "track choice: in one row with the bridge and the tunnel")
+	local order = {}
+	for k, p in ipairs(def.params) do order[p.key] = k end
+	check(order.tpp_track_type + 1 == order.tpp_bridge and order.tpp_bridge + 1 == order.tpp_tunnel, "track choice: right before the bridge and the tunnel")
+	world.year = 1970
+	objects, first = byKey.tpp_track_type.getFilterObjectsFn()
+	check(#objects == 4 and objects[4].name == "High-speed track" and objects[first].id == 1, "track choice: a later year offers the high-speed track too, the standard track stays the first choice")
+	world.year = 1900
+end
+-- a type that the year does not offer gives way to the first choice, and the tooltip says so
+byKey.tpp_track_type.onChangeFn(4)
+check(string.find(details(frame()), "Built as Standard track", 1, true) ~= nil, "track type: the tooltip names the type that is built instead")
+-- a track of another mod is built under the name the game finds it by
+byKey.tpp_track_type.onChangeFn(6)
+check(string.find(details(frame()), "Built as", 1, true) == nil, "track type: a type on offer is built as it is")
+byKey.tpp_build.onChangeFn(1)
+check(world.sent[#world.sent].cmd.proposal.streetProposal.edgesToAdd[1].comp.roadTemplate == "::other_mod/narrow.street_template",
+	"track type: the build names the chosen template (" .. tostring(world.sent[#world.sent].cmd.proposal.streetProposal.edgesToAdd[1].comp.roadTemplate) .. ")")
+-- the game refuses that build here, so the path of these checks stays as it was
+world.sent[#world.sent].callback({ resultProposalData = { errorState = { messages = { "x" } } } }, false)
+world.sent[#world.sent] = nil
+byKey.tpp_track_type.onChangeFn(1)
 
 -- a path that starts in the middle of a track: the track is split at the dock
 byKey.tpp_clear.onChangeFn(1)
