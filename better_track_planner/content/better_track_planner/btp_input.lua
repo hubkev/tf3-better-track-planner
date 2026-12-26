@@ -332,9 +332,12 @@ return function(B)
 				-- While nothing is being drawn, a click in the open sets nothing: drawing is taken up
 				-- with its button at the last waypoint.
 				if S.lead and not S.leading and realCount() >= 1 then return end
-				point = { x = pos.x, y = pos.y }
+				-- On a bridge or in a tunnel the waypoint is put where the line of sight meets the
+				-- track, not on the ground behind it (B.seenAt).
+				local sx, sy, aim = B.seenAt(pos)
+				point = { x = sx, y = sy, aim = aim }
 				-- A dock or a place beside a track goes first, then a guide.
-				local dock, beside = snapsAt(pos.x, pos.y)
+				local dock, beside = snapsAt(sx, sy, aim)
 				if S.leading and dock == nil and beside == nil then
 					F.noteDirection()
 					point.x, point.y, onGuide = F.guideSnap(pos.x, pos.y)
@@ -358,7 +361,7 @@ return function(B)
 				S.points[#S.points + 1] = point
 				index = #S.points
 				-- Drawing goes on from here, unless the path has just arrived at a track.
-				point.snap, point.side = snapsAt(point.x, point.y)
+				point.snap, point.side = snapsAt(point.x, point.y, point.aim)
 				S.leading = S.lead and not (index >= 2 and point.snap ~= nil and point.side == nil)
 				-- The section drawn next starts as the one just set: what was chosen last stays chosen.
 				-- (A kind that was only taken from the track at the start is not a choice.)
@@ -378,10 +381,12 @@ return function(B)
 			end
 			-- Docks are found once, where the waypoint is put, so zooming does not undo them. A waypoint
 			-- put into a section that follows a track is beside that track as well.
-			point.snap, point.side = snapsAt(point.x, point.y)
-			if point.follow then point.snap, point.side = nil, sideAt(point.x, point.y, true) end
+			point.snap, point.side = snapsAt(point.x, point.y, point.aim)
+			if point.follow then point.snap, point.side = nil, sideAt(point.x, point.y, true, point.aim or B.terrainZ(point.x, point.y)) end
 			if point.side ~= nil then point.z = nil end
-			S.drag = { mode = "move", ox = point.x - pos.x, oy = point.y - pos.y }
+			-- (A waypoint on a bridge or in a tunnel is not where the cursor is on the ground: in
+			-- the hand it goes where the cursor points, with nothing between.)
+			S.drag = { mode = "move", ox = point.aim == nil and point.x - pos.x or 0, oy = point.aim == nil and point.y - pos.y or 0 }
 			-- Put into a locked section, it holds the path as it is when the mouse lets it go.
 			if F.held(index) then S.drag.rehold = index end
 			-- A section set on an arc keeps its radius: it is locked as it is set.
@@ -496,6 +501,9 @@ return function(B)
 		local pos = cursor()
 		if p == nil or drag == nil or drag.mode ~= "move" or pos == nil then return end
 		local x, y = pos.x + drag.ox, pos.y + drag.oy
+		-- Pointed at a track on a bridge or in a tunnel, it goes there.
+		local sx, sy, aim = B.seenAt(pos)
+		if aim ~= nil then x, y = sx, sy end
 		if math.abs(x - p.x) > 0.2 or math.abs(y - p.y) > 0.2 then
 			-- At a locked section the waypoint lets go of the path while it is dragged: the
 			-- sections at it follow, the rest of the path stays.
@@ -503,8 +511,8 @@ return function(B)
 				F.release(S.selected, true)
 				drag.rehold = S.selected
 			end
-			p.x, p.y = x, y
-			p.snap, p.side = snapsAt(x, y)
+			p.x, p.y, p.aim = x, y, aim
+			p.snap, p.side = snapsAt(x, y, aim)
 			if p.side ~= nil then p.z = nil end
 			bump()
 		end

@@ -76,6 +76,9 @@ From the Mod Hub in the game, or by hand:
   A path that starts on a bridge or in a tunnel begins as one: its first section takes the kind of
   the track it starts from, until you choose another. While it is a bridge or a tunnel, the next waypoint
   starts at the height of that track, so the path goes on level.
+- A track on a bridge or in a tunnel is taken where you see it: point at the track itself, not at
+  the ground below or above it. The ground under a bridge stays free, and a track that passes
+  under the bridge is taken there.
 - Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from
   it, at the track's height. Where both ends of a section are beside the same run of track, on
   the same side, the right button has a third choice: the section follows that track.

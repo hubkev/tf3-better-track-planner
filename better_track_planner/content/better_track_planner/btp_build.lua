@@ -560,7 +560,8 @@ return function(B)
 			end
 			hints = shown
 			-- The next press, or the waypoint in the hand, would dock here.
-			local dock, side = snapsAt(pos.x, pos.y)
+			local sx, sy, aim = B.seenAt(pos)
+			local dock, side = snapsAt(sx, sy, aim)
 			if side ~= nil then
 				hover = side
 			elseif not S.dragging or isEnd(S.selected) then

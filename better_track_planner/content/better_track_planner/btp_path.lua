@@ -14,6 +14,7 @@ return function(B)
 	local snapRadius, isTrack, component, trackEdgesAt = B.snapRadius, B.isTrack, B.component, B.trackEdgesAt
 	local edgeCurve, signalsOn, dockAt, structureId = B.edgeCurve, B.signalsOn, B.dockAt, B.structureId
 	local trackTemplate = B.trackTemplate
+	local LEVEL, mouseRay = B.LEVEL, B.mouseRay
 
 	-- ---------------------------------------------------------------- path
 
@@ -106,7 +107,8 @@ return function(B)
 	-- only when the camera is close enough to tell the sides apart (`always` skips that).
 	-- { kind = "side", edge, u, sign (1: left of the edge's own direction), x, y, z, tx, ty, slope, d,
 	-- street (true beside a street) }.
-	local function sideAt(x, y, always)
+	-- With `level` only tracks and streets at about that height count (see dockAt).
+	local function sideAt(x, y, always, level)
 		local td = trackDistance()
 		if not always and markerRadius() > td * SIDE_ZOOM then return nil end
 		local ok, found = pcall(function()
@@ -122,7 +124,7 @@ return function(B)
 					-- fit, a track before a street, then the nearer.
 					local along = (x - pos.x) * tx + (y - pos.y) * ty
 					local off = math.abs(dist - t.d)
-					if math.abs(along) < 1 and off <= td * 0.5
+					if math.abs(along) < 1 and off <= td * 0.5 and (level == nil or math.abs(pos.z - level) <= LEVEL)
 						and (best == nil or (t.track and not best.track) or (t.track == best.track and off < best.off)) then
 						best = { id = t.id, node0 = t.node0, node1 = t.node1, u = u, off = off, track = t.track, d = t.d, x = pos.x, y = pos.y, z = pos.z, tx = tx, ty = ty, slope = der.z / l }
 					end
@@ -135,8 +137,10 @@ return function(B)
 				if t.id ~= best.id then
 					-- Nothing else may lie where the new track would: no track within its bed, and no
 					-- street closer than this one. (The next piece of the same street or track is as far.)
-					local _, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, px, py)
-					if dist < (t.track and td * 0.6 or t.d - td * 0.4) then return nil end
+					local u, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, px, py)
+					-- (what passes above or below, on a bridge or in a tunnel, is not in the way)
+					local there = geo.edgeAt(t.p0, t.t0, t.p1, t.t1, u)
+					if dist < (t.track and td * 0.6 or t.d - td * 0.4) and math.abs(there.z - best.z) <= LEVEL then return nil end
 				end
 			end
 			return {
@@ -150,11 +154,77 @@ return function(B)
 	end
 
 	-- What a waypoint at (x, y) holds on to: a dock on a track (first result) or a place beside one (second).
-	local function snapsAt(x, y)
-		local side = sideAt(x, y)
+	-- `level` is the height the place is meant at: that of a bridge or a tunnel the cursor pointed
+	-- at when the waypoint was put there (its `aim`, see seenAt), else the ground.
+	local function snapsAt(x, y, level)
+		level = level or terrainZ(x, y)
+		local side = sideAt(x, y, nil, level)
 		if side ~= nil then return nil, side end
-		return dockAt(x, y, snapRadius()), nil
+		return dockAt(x, y, snapRadius(), level), nil
 	end
+
+	-- What the cursor points at, as far as tracks go. The game tells the place on the ground under
+	-- the cursor. A track on a bridge or in a tunnel is seen elsewhere: where the line of sight
+	-- passes it, in front of that place or beyond it. Returns x, y and `aim`: the place on the line
+	-- of sight at the height of the nearest such track that a waypoint would hold on to, with that
+	-- height; or the place on the ground and nil.
+	local SEEN_UP, SEEN_DOWN, SEEN_FAR = 60, 60, 150
+	local function seenAt(pos)
+		local ray = mouseRay(pos)
+		if ray == nil or ray.dz > -0.05 then return pos.x, pos.y, nil end
+		local function at(z)
+			local t = (z - ray.oz) / ray.dz
+			return ray.ox + ray.dx * t, ray.oy + ray.dy * t, t
+		end
+		local function capped(x, y)
+			local dx, dy = x - pos.x, y - pos.y
+			local l = math.sqrt(dx * dx + dy * dy)
+			if l > SEEN_FAR then return pos.x + dx * SEEN_FAR / l, pos.y + dy * SEEN_FAR / l end
+			return x, y
+		end
+		local ok, x, y, aim = pcall(function()
+			-- The tracks along the line of sight, from well above the ground to well below it.
+			local hx, hy = capped(at(pos.z + SEEN_UP))
+			local lx, ly = capped(at(pos.z - SEEN_DOWN))
+			local reach = snapRadius()
+			local span = math.sqrt((hx - lx) ^ 2 + (hy - ly) ^ 2) / 2
+			local seen = {}
+			for _, t in ipairs(tracksAround((hx + lx) / 2, (hy + ly) / 2, span + reach + 60)) do
+				-- Where the line of sight is at the height the track has there: a few rounds find it.
+				local z, qx, qy, far, u, dist = pos.z, nil, nil, nil, nil, nil
+				for _ = 1, 4 do
+					qx, qy, far = at(z)
+					u, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, qx, qy)
+					z = geo.edgeAt(t.p0, t.t0, t.p1, t.t1, u).z
+				end
+				qx, qy, far = at(z)
+				u, dist = geo.nearestOnEdge(t.p0, t.t0, t.p1, t.t1, qx, qy)
+				if far > 0 and math.abs(z - pos.z) > LEVEL and z <= pos.z + SEEN_UP and z >= pos.z - SEEN_DOWN
+					and dist <= t.d * 1.5 + reach then
+					seen[#seen + 1] = { x = qx, y = qy, z = z, far = far }
+				end
+			end
+			-- Nearest to the camera first: a bridge is in front of the ground, the ground in front
+			-- of a tunnel.
+			table.sort(seen, function(a, b) return a.far < b.far end)
+			local _, _, ground = at(pos.z)
+			local asked = false
+			for _, c in ipairs(seen) do
+				if c.far > ground and not asked then
+					asked = true
+					local dock, side = snapsAt(pos.x, pos.y, pos.z)
+					if dock ~= nil or side ~= nil then return pos.x, pos.y, nil end
+				end
+				local dock, side = snapsAt(c.x, c.y, c.z)
+				if dock ~= nil or side ~= nil then return c.x, c.y, c.z end
+			end
+			return pos.x, pos.y, nil
+		end)
+		if ok then return x, y, aim end
+		warn("line of sight failed: " .. tostring(x))
+		return pos.x, pos.y, nil
+	end
+	B.seenAt = seenAt
 
 	-- The tool is opened again: tracks, streets and stations may have gone since the path was laid.
 	-- A waypoint that holds on to something that is no longer there looks afresh for what lies at
@@ -167,10 +237,10 @@ return function(B)
 			if not good then
 				changed = true
 				p.snap, p.side = nil, nil
-				local ok, newSnap, newSide = pcall(snapsAt, p.x, p.y)
+				local ok, newSnap, newSide = pcall(snapsAt, p.x, p.y, p.aim)
 				if ok then p.snap, p.side = newSnap, newSide end
 				if p.follow then
-					local okSide, beside = pcall(sideAt, p.x, p.y, true)
+					local okSide, beside = pcall(sideAt, p.x, p.y, true, p.aim or terrainZ(p.x, p.y))
 					p.snap, p.side = nil, okSide and beside or nil
 					if p.side == nil then p.follow = nil end
 				end

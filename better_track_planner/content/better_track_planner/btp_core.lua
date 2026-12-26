@@ -70,6 +70,9 @@ return function(B)
 	local KEY_BRIDGE = "tpp_bridge"
 	local KEY_TUNNEL = "tpp_tunnel"
 	local KEY_GUIDES = "tpp_guides"
+	-- Tracks within so many metres of a height are at that height: on the ground at a place, or
+	-- where the line of sight meets a bridge or a tunnel.
+	local LEVEL = 3
 	local KEY_UNDERGROUND = "undergroundMode"   -- the game's own key: its hotkey for the view finds it
 
 	local TRACK_TYPES = { "simple", "standard", "high_speed" }
@@ -452,7 +455,9 @@ return function(B)
 	-- nearer: beside a switch the cursor on the next track docks to that track, not to the switch.
 	-- Of two nodes close together the open end of a track goes first, where a track goes on from:
 	-- at the end of a station's track that is the one a line out of the station starts at.
-	local function dockAt(x, y, radius)
+	-- With `level` only tracks at about that height count (within LEVEL): a place on the ground
+	-- under a bridge or over a tunnel is not on the bridge or in the tunnel.
+	local function dockAt(x, y, radius, level)
 		local ok, found = pcall(function()
 			local octree = api.engine.util.octree
 			local pull = radius * NODE_PULL
@@ -462,7 +467,7 @@ return function(B)
 				if comp ~= nil then
 					local p = comp.position
 					local d = math.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y))
-					if d <= radius then
+					if d <= radius and (level == nil or math.abs(p.z - level) <= LEVEL) then
 						local exits = exitsOfNode(id)
 						local score = d - (#exits == 1 and pull or 0)
 						if #exits > 0 and (nodeScore == nil or score < nodeScore) then
@@ -495,7 +500,7 @@ return function(B)
 						if d <= radius and (bestD == nil or d < bestD) and u * length >= SPLIT_MIN and (1 - u) * length >= SPLIT_MIN then
 							local pos, der = geo.edgeAt(p0, t0, p1, t1, u)
 							local l = math.sqrt(der.x * der.x + der.y * der.y)
-							if l > 1e-6 then
+							if l > 1e-6 and (level == nil or math.abs(pos.z - level) <= LEVEL) then
 								local dx, dy, slope = der.x / l, der.y / l, der.z / l
 								best, bestD = {
 									kind = "edge", edge = id, node0 = edge.node0, node1 = edge.node1, u = u, x = pos.x, y = pos.y, z = pos.z,
@@ -644,5 +649,6 @@ return function(B)
 	B.snapRadius, B.mouseRay, B.rayAngle, B.raySegment = snapRadius, mouseRay, rayAngle, raySegment
 	B.heightOnUpright, B.isTrack, B.component, B.trackEdgesAt = heightOnUpright, isTrack, component, trackEdgesAt
 	B.edgeCurve, B.signalsOn, B.dockAt, B.trackNodesNear = edgeCurve, signalsOn, dockAt, trackNodesNear
+	B.LEVEL = LEVEL
 	B.structureObjects, B.structureId, B.trackTemplate = structureObjects, structureId, trackTemplate
 end

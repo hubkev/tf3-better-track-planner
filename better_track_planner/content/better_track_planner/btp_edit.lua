@@ -380,16 +380,19 @@ return function(B)
 		-- asked for under the cursor; a straight section may put it elsewhere
 		p.askX, p.askY = pos.x, pos.y
 		-- A dock or a place beside a track goes first, then a guide, then the line of a straight section.
-		local x, y, hit = pos.x, pos.y, nil
-		local snap, side = snapsAt(x, y)
+		-- (On a bridge or in a tunnel it is where the line of sight meets the track, see B.seenAt.)
+		local x, y, aim = B.seenAt(pos)
+		local hit
+		local snap, side = snapsAt(x, y, aim)
 		if snap == nil and side == nil then x, y, hit = F.guideSnap(x, y) end
+		p.aim = aim
 		S.guideAt, S.guideHit = { x = pos.x, y = pos.y }, hit
 		p.onArc = hit ~= nil and hit.kind == "arc" or nil
 		p.x, p.y = F.onLine(#S.points - 1, x, y)
 		p.z = nil
 		local last = S.points[#S.points - 1]
 		if heightOn(last) ~= nil then setHeight(p, heightOn(last), 0.25) end
-		p.snap, p.side = snapsAt(p.x, p.y)
+		p.snap, p.side = snapsAt(p.x, p.y, p.aim)
 		if p.side ~= nil then p.z = nil end
 		proposeFollow(#S.points - 1)
 		bump()
