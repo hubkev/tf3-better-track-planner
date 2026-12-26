@@ -398,6 +398,44 @@ return function(B)
 		bump()
 	end
 
+	-- The tool is closed over the game's tool stack, which is emptied: the game puts its own tool
+	-- up again, as it does on Esc. (What the game hands the tool as "abort" closes nothing, and
+	-- neither does taking the tool on top off the stack: tried in the game, revisions 66 to 68.)
+	local function closeTool()
+		local ok, err = pcall(function() S.gameCtx.toolStack:get():getApi().clear() end)
+		if not ok then warn("the tool could not be closed: " .. tostring(err)) end
+		return ok
+	end
+	B.closeTool = closeTool
+
+	-- A right click in the open steps back, as in the game's own track tool: the first ends what is
+	-- in hand (an open menu closes; else the section that follows the cursor is let go, the path
+	-- stays as it is set), the next closes the tool. The path is kept for when the tool is opened
+	-- again. Returns what it did: "menu", "drawing" or "closed".
+	local function stepBack()
+		if S.menu ~= nil then
+			S.menu = nil
+			redraw()
+			return "menu"
+		end
+		if S.leading then
+			S.leading = false
+			dropLead()
+			-- what was chosen for a section that is not drawn after all goes with it
+			local tail = S.points[#S.points]
+			if tail ~= nil then
+				-- (what the first section took from the track it starts from stays)
+				if not tail.segTaken then tail.seg = nil end
+				tail.straight, tail.follow, tail.drop = nil, nil, nil
+			end
+			bump()
+			return "drawing"
+		end
+		closeTool()
+		return "closed"
+	end
+	B.stepBack = stepBack
+
 	local moveDragged   -- defined with the step, below
 	local function onMouse(e)
 		local T = api.gui.mouse.Event.Type
@@ -428,39 +466,24 @@ return function(B)
 				if from ~= nil and e.x ~= nil and e.y ~= nil then
 					moved = math.max(math.abs(e.x - from.x), math.abs(e.y - from.y))
 				end
-				-- An open menu closes on a right click, and that is all the click does.
-				if moved <= CLICK_MAX_PX and S.menu ~= nil then
-					S.menu = nil
-					S.lastRemove = os.clock()
-					redraw()
-					return true
-				end
-				-- Released and Clicked may both come for one click.
-				if moved <= CLICK_MAX_PX and os.clock() - S.lastRemove > 0.05 and #S.points > 0 then
-					-- On a waypoint: it is taken out. In the open: drawing stops, the path stays as it is set.
+				-- Released and Clicked may both come for one click: it counts once.
+				if moved <= CLICK_MAX_PX and os.clock() - S.lastRemove > 0.05 then
+					-- On a waypoint (with no menu open): it is taken out. Anywhere else the click steps
+					-- back: it closes an open menu, else stops drawing, else closes the tool.
 					local pos = cursor()
-					local index = pos ~= nil and pickPoint(pos) or nil
+					local index = S.menu == nil and #S.points > 0 and pos ~= nil and pickPoint(pos) or nil
 					if index ~= nil then
 						if removePoint(index) then
 							S.lastRemove = os.clock()
 							return true
 						end
-					elseif S.leading then
-						S.leading = false
-						dropLead()
-						-- what was chosen for a section that is not drawn after all goes with it
-						local tail = S.points[#S.points]
-						if tail ~= nil then
-							-- (what the first section took from the track it starts from stays)
-							if not tail.segTaken then tail.seg = nil end
-							tail.straight, tail.follow, tail.drop = nil, nil, nil
-						end
-						bump()
+					else
+						stepBack()
 						S.lastRemove = os.clock()
 					end
 				end
-				-- A right click is this tool's, whatever it did: left to the game, it closes the tool.
-				-- A drag with the right button stays the game's.
+				-- A right click is this tool's, whatever it did. A drag with the right button stays
+				-- the game's.
 				if moved <= CLICK_MAX_PX then return true end
 			end
 		end
@@ -802,11 +825,14 @@ return function(B)
 				crosshair = false,
 				terrainCirclePolicy = "Never",
 				highlightedEntities = inTheWay,
-				-- No onBack: Esc is the construction menu's, as in every other tool.
+				-- Esc closes the tool. The game does that itself, without asking the tool, until a
+				-- control of the toolbar was used: from then on it hands Esc to the tool, here.
+				onBack = function() closeTool() end,
 				children = children,
 			}
 		end
 
+		S.gameCtx = param.gameCtx
 		if not param.isActive then return nil end
 		param.setActionFn(actionFn, RECIPE)
 		return nil

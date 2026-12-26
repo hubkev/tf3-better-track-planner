@@ -442,7 +442,11 @@ local param = {
 	isActive = true,
 	setActionFn = function(fn) actionFn = fn end,
 	getCurrentParams = function() return { tpp_track = 2, tpp_catenary = 2, tpp_slope = 250, tpp_bridge_from = 3, tpp_bridge = 1, tpp_tunnel = 3, tpp_preview = 1 } end,
-	abort = function() aborted = true end,
+	-- in the game "abort" closes nothing: the tool is closed by emptying the tool stack
+	abort = function() end,
+	gameCtx = { toolStack = { get = function() return { getApi = function() return {
+		clear = function() aborted = true end,
+	} end } end } },
 }
 local instances = { { hooks = {}, at = 0 }, { hooks = {}, at = 0 } }
 local function render(i)
@@ -635,8 +639,15 @@ world.sent[2].callback({}, true)
 text = details(frame())
 check(string.find(text, "Built: ", 1, true) ~= nil and string.find(text, "Click", 1, true) ~= nil, "success: path cleared (" .. text .. ")")
 
--- Esc is left to the construction menu
-check(frame().onBack == nil, "back: the tool takes no back action")
+-- Esc: with nothing in hand it closes the tool, as in the game's own tools; the path is not touched by it
+do
+	local back = frame().onBack
+	check(type(back) == "function", "back: Esc is handed on")
+	aborted = nil
+	if back then back() end
+	check(aborted == true, "back: with nothing in hand Esc closes the tool")
+	aborted = nil
+end
 
 -- a toolbar change reaches the plan
 click(0, 300); click(400, 300)
@@ -2380,6 +2391,57 @@ if rawget(_G, "SCENE") == nil then
 	byKey.tpp_clear.onChangeFn(1)
 	world.nodes[90], world.nodes[91], world.nodes[92], world.edges[62], world.edges[63] = nil, nil, nil, nil, nil
 	world.eye = eye
+end
+-- A right click in the open steps back as in the game's own track tool: first out of what is in
+-- hand, then out of the tool. Esc closes the tool at once, as the game does it where it does not
+-- ask the tool. The path is kept.
+if rawget(_G, "SCENE") == nil then
+	local function wait() local t0 = os.clock(); while os.clock() - t0 < 0.06 do end end
+	local function rightClick(x, y)
+		world.cursor = { x = x, y = y, z = 100 }
+		mouse(T.Pressed, 2); mouse(T.Released, 2)
+		wait()
+	end
+	local eye = world.eye
+	world.eye = { x = 400, y = 17600, z = 500 }
+	-- a section follows the cursor: Esc closes the tool all the same
+	exports.lead(true)
+	byKey.tpp_clear.onChangeFn(1)
+	click(0, 18000); click(600, 18000)
+	world.cursor = { x = 900, y = 18100, z = 100 }; frame()
+	aborted = nil
+	check(exports.leading() == true, "back: a section follows the cursor")
+	frame().onBack()
+	check(aborted == true and string.find(exports.detailText(), "2 waypoints", 1, true) ~= nil, "back: Esc closes the tool while drawing, the path is kept")
+	-- the same with right clicks in the open; one click counts once though the game tells it twice
+	byKey.tpp_clear.onChangeFn(1)
+	click(0, 18000); click(600, 18000)
+	world.cursor = { x = 900, y = 18100, z = 100 }; frame()
+	aborted = nil
+	rightClick(900, 18100)
+	check(aborted == nil and exports.leading() == false and string.find(exports.detailText(), "2 waypoints", 1, true) ~= nil, "back: a right click in the open stops drawing")
+	rightClick(900, 18100)
+	check(aborted == true and string.find(exports.detailText(), "2 waypoints", 1, true) ~= nil, "back: the next right click closes the tool, the path is kept")
+	-- an open menu closes first
+	aborted = nil
+	check(choose(1, "bridge") ~= nil, "back: a section has its menu")
+	hover(1, "span")
+	check(next(exports.menuControls()) ~= nil, "back: the menu is open")
+	rightClick(900, 18100)
+	check(aborted == nil and next(exports.menuControls()) == nil, "back: a right click in the open closes an open menu and nothing else")
+	-- a right click on a waypoint still takes that waypoint out
+	rightClick(600, 18000)
+	check(aborted == nil and #exports.points() == 1, "back: a right click on a waypoint takes it out and closes nothing")
+	-- without a path a right click closes the tool at once
+	byKey.tpp_clear.onChangeFn(1)
+	frame()
+	aborted = nil
+	rightClick(900, 18100)
+	check(aborted == true, "back: with no path a right click closes the tool")
+	aborted = nil
+	byKey.tpp_clear.onChangeFn(1)
+	world.eye = eye
+	exports.lead(true)
 end
 -- The log: with the mod setting off, planning and a refused build write nothing.
 do

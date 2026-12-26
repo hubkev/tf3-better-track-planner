@@ -54,7 +54,8 @@ From the Mod Hub in the game, or by hand:
   What you chose last stays chosen for the section after it. A straight section after a straight
   one runs on in its line: several of them are one long straight, whatever their heights and
   whether they are ground, bridge or tunnel.
-  A right click in the open does nothing else; Esc closes the tool.
+  A right click in the open steps back as in the game's own track tool: first it closes an open
+  menu or stops drawing, the next one closes the tool. Esc closes the tool at once. The path is kept.
 - **Guides** (toolbar switch, on at first): while you draw, dashed lines run from the last waypoint
   straight on and at 45 and 90 degrees, and in curve mode arcs for the track's top speed and two
   speeds below it, each with its speed. The next waypoint snaps to the guide it is close to; the
