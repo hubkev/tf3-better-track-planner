@@ -2321,6 +2321,66 @@ if rawget(_G, "SCENE") == nil then
 	byKey.tpp_clear.onChangeFn(1)
 	exports.lead(true)
 end
+-- A path that starts from a bridge or a tunnel: its first section is a bridge or a tunnel as well.
+if rawget(_G, "SCENE") == nil then
+	local eye = world.eye
+	world.eye = { x = 400, y = 18600, z = 500 }
+	exports.lead(true)
+	byKey.tpp_clear.onChangeFn(1)
+	world.nodes[90] = { position = { x = 0, y = 19000, z = 112 } }
+	world.nodes[91] = { position = { x = 400, y = 19000, z = 112 } }
+	world.edges[62] = { roadType = 1, type = 1, node0 = 90, node1 = 91, objects = {}, typeIndex = 0, tangent0 = { x = 400, y = 0, z = 0 }, tangent1 = { x = 400, y = 0, z = 0 } }
+	-- from the open end of a bridge
+	click(400, 19000)
+	click(800, 19000)
+	local pts = exports.points()
+	check(pts[1].snap ~= nil and pts[1].seg == "bridge", "start kind: from the end of a bridge the first section is a bridge (" .. tostring(pts[1].seg) .. ")")
+	check(pts[2].seg == nil, "start kind: the section after it starts on the ground (" .. tostring(pts[2].seg) .. ")")
+	check(pts[2].z ~= nil and near(pts[2].z, 112), "start kind: the bridge goes on level, the next waypoint is at the height of the track (" .. tostring(pts[2].z) .. ")")
+	click(1200, 19000)
+	check(near(exports.points()[3].z or 0, 112), "start kind: and the one after it, as after any raised waypoint")
+	-- made the ground by hand, the next waypoint is on the ground as ever
+	byKey.tpp_clear.onChangeFn(1)
+	click(400, 19000)
+	exports.setSpan(1, "ground")
+	click(800, 19000)
+	check(exports.points()[2].z == nil, "start kind: a first section made the ground by hand comes down to the ground")
+	-- chosen otherwise, it is a choice like any other and stays chosen for the next section
+	byKey.tpp_clear.onChangeFn(1)
+	click(400, 19000)
+	exports.setSpan(1, "tunnel")
+	click(800, 19000)
+	pts = exports.points()
+	check(pts[1].seg == "tunnel" and pts[2].seg == "tunnel", "start kind: a kind chosen for the first section stays chosen (" .. tostring(pts[1].seg) .. " " .. tostring(pts[2].seg) .. ")")
+	-- from the middle of a tunnel
+	byKey.tpp_clear.onChangeFn(1)
+	world.edges[62].type = 2
+	click(200, 19000)
+	click(200, 19400)
+	pts = exports.points()
+	check(pts[1].snap ~= nil and pts[1].snap.kind == "edge" and pts[1].seg == "tunnel", "start kind: from the middle of a tunnel the first section is a tunnel (" .. tostring(pts[1].seg) .. ")")
+	-- from a track on the ground, and where a bridge meets the ground
+	byKey.tpp_clear.onChangeFn(1)
+	world.edges[62].type = 0
+	click(400, 19000)
+	check(exports.points()[1].seg == nil, "start kind: from a track on the ground the first section is on the ground")
+	click(400, 19400)
+	check(exports.points()[2].z == nil, "start kind: and the next waypoint is on the ground")
+	byKey.tpp_clear.onChangeFn(1)
+	world.nodes[92] = { position = { x = 800, y = 19000, z = 112 } }
+	world.edges[63] = { roadType = 1, type = 1, node0 = 91, node1 = 92, objects = {}, typeIndex = 0, tangent0 = { x = 400, y = 0, z = 0 }, tangent1 = { x = 400, y = 0, z = 0 } }
+	click(400, 19000)
+	check(exports.points()[1].snap ~= nil and exports.points()[1].seg == nil, "start kind: where a bridge meets a track on the ground the first section is on the ground")
+	-- a path that only ends on a bridge takes nothing over
+	byKey.tpp_clear.onChangeFn(1)
+	click(1200, 19400)
+	click(800, 19000)
+	pts = exports.points()
+	check(pts[1].seg == nil and pts[2].snap ~= nil and pts[2].seg == nil, "start kind: a path that ends on a bridge takes nothing over")
+	byKey.tpp_clear.onChangeFn(1)
+	world.nodes[90], world.nodes[91], world.nodes[92], world.edges[62], world.edges[63] = nil, nil, nil, nil, nil
+	world.eye = eye
+end
 -- The log: with the mod setting off, planning and a refused build write nothing.
 do
 	local lines, realPrint = 0, print

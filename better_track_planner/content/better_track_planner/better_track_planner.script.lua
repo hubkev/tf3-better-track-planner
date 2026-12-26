@@ -242,6 +242,8 @@ local function make()
 		end,
 		-- Not for the game: the waypoints of the path as they are kept.
 		points = function() return S.points end,
+		-- Not for the game: the kind of the section after a waypoint is chosen.
+		setSpan = function(index, kind) B.setSpan(index, kind) end,
 		-- Not for the game: the guides for a cursor, and the guide the path to the cursor is on.
 		guides = function(x, y) return F.guides(x, y) end,
 		guideHit = function() return S.guideHit end,

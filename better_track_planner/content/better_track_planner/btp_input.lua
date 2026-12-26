@@ -246,7 +246,9 @@ return function(B)
 			S.leading = true
 			-- The section drawn next starts as the last one that is set.
 			local tail, before = S.points[#S.points], S.points[#S.points - 1]
-			if tail ~= nil and before ~= nil then tail.seg, tail.straight = before.seg, before.straight end
+			if tail ~= nil and before ~= nil then
+				tail.seg, tail.straight = (not before.segTaken) and before.seg or nil, before.straight
+			end
 			redraw()
 			return
 		end
@@ -322,7 +324,7 @@ return function(B)
 				-- A waypoint put on the curve keeps the curve's height there, unless both neighbours are on the ground.
 				local a, b = S.points[on.after], S.points[on.after + 1]
 				-- Put into a locked section, it makes two locked sections of it.
-				point = { x = on.x, y = on.y, seg = a.seg, straight = a.straight, follow = a.follow, lock = a.lock }
+				point = { x = on.x, y = on.y, seg = a.seg, segTaken = a.segTaken, straight = a.straight, follow = a.follow, lock = a.lock }
 				if on.z ~= nil and (a.z ~= nil or b.z ~= nil) then setHeight(point, on.z, GROUND_CATCH) end
 				table.insert(S.points, on.after + 1, point)
 				index = on.after + 1
@@ -351,7 +353,7 @@ return function(B)
 				point.x, point.y = F.onLine(#S.points, point.x, point.y)
 				-- A new waypoint after a raised or lowered one continues at that height: a bridge stays level.
 				local last = S.points[#S.points]
-				if last ~= nil and last.z ~= nil and not last.drop then setHeight(point, last.z, 0.25) end
+				if B.heightOn(last) ~= nil then setHeight(point, B.heightOn(last), 0.25) end
 				if last ~= nil then last.drop = nil end
 				S.points[#S.points + 1] = point
 				index = #S.points
@@ -359,7 +361,19 @@ return function(B)
 				point.snap, point.side = snapsAt(point.x, point.y)
 				S.leading = S.lead and not (index >= 2 and point.snap ~= nil and point.side == nil)
 				-- The section drawn next starts as the one just set: what was chosen last stays chosen.
-				if S.leading and last ~= nil then point.seg, point.straight = last.seg, last.straight end
+				-- (A kind that was only taken from the track at the start is not a choice.)
+				if S.leading and last ~= nil then
+					point.seg, point.straight = (not last.segTaken) and last.seg or nil, last.straight
+				end
+				-- A path that starts on a bridge or in a tunnel goes on as one: its first section is
+				-- what the track is that it starts from, until something else is chosen for it.
+				if index == 1 and point.snap ~= nil then
+					point.seg = B.kindOfDock(point.snap)
+					point.segTaken = point.seg ~= nil or nil
+					-- (kept: while the section stays a bridge or a tunnel, the next waypoint starts
+					-- at the height of the track, see B.heightOn)
+					point.startKind = point.seg
+				end
 				proposeFollow(index - 1)
 			end
 			-- Docks are found once, where the waypoint is put, so zooming does not undo them. A waypoint
@@ -436,7 +450,11 @@ return function(B)
 						dropLead()
 						-- what was chosen for a section that is not drawn after all goes with it
 						local tail = S.points[#S.points]
-						if tail ~= nil then tail.seg, tail.straight, tail.follow, tail.drop = nil, nil, nil, nil end
+						if tail ~= nil then
+							-- (what the first section took from the track it starts from stays)
+							if not tail.segTaken then tail.seg = nil end
+							tail.straight, tail.follow, tail.drop = nil, nil, nil
+						end
 						bump()
 						S.lastRemove = os.clock()
 					end

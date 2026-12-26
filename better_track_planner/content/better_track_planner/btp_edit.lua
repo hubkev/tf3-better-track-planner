@@ -261,7 +261,7 @@ return function(B)
 		if S.lead and not S.leading and not S.busy then out.continue = F.onBoard(p.ex, p.ey, p.ez, r * 4.35, -r * 3.2) end
 		-- While drawing from a waypoint with a height of its own, the next one keeps that height. The
 		-- button at the end of the row puts the next one on the ground again.
-		if S.leading and p.z ~= nil and not S.busy then out.drop = F.onBoard(p.ex, p.ey, p.ez, r * 8.0, -r * 3.2) end
+		if S.leading and (p.z ~= nil or (p.startKind ~= nil and p.seg ~= nil and p.snap ~= nil)) and not S.busy then out.drop = F.onBoard(p.ex, p.ey, p.ez, r * 8.0, -r * 3.2) end
 		if next(out) == nil then return nil end
 		return out
 	end
@@ -323,7 +323,8 @@ return function(B)
 		F.tidyHolds()
 		if #S.points > 0 then
 			local tail = S.points[#S.points]
-			tail.seg, tail.straight, tail.follow = nil, nil, nil
+			if not tail.segTaken then tail.seg = nil end
+			tail.straight, tail.follow = nil, nil
 		end
 		S.selected = #S.points > 0 and math.min(index or #S.points, #S.points) or nil
 		if #S.points == 0 then S.leading = false end
@@ -341,6 +342,17 @@ return function(B)
 
 	-- Sets the height of a waypoint. A height near the one it has by itself lets it follow that again.
 	-- The height a waypoint has by itself is the ground, or the level of its marked bridge or tunnel.
+	-- The height the waypoint after `last` starts at: that of `last` where it has one of its own,
+	-- so a bridge stays level. A path that starts on a bridge or in a tunnel and goes on as one
+	-- starts level as well, at the height of the track it starts from. nil: on the ground.
+	local function heightOn(last)
+		if last == nil or last.drop then return nil end
+		if last.z ~= nil then return last.z end
+		if last.startKind ~= nil and last.seg ~= nil and last.snap ~= nil and last.side == nil then return last.snap.z end
+		return nil
+	end
+	B.heightOn = heightOn
+
 	local function setHeight(p, z, catch)
 		local rest = p.rest or terrainZ(p.x, p.y)
 		local before = p.z
@@ -376,7 +388,7 @@ return function(B)
 		p.x, p.y = F.onLine(#S.points - 1, x, y)
 		p.z = nil
 		local last = S.points[#S.points - 1]
-		if last ~= nil and last.z ~= nil and not last.drop then setHeight(p, last.z, 0.25) end
+		if heightOn(last) ~= nil then setHeight(p, heightOn(last), 0.25) end
 		p.snap, p.side = snapsAt(p.x, p.y)
 		if p.side ~= nil then p.z = nil end
 		proposeFollow(#S.points - 1)
@@ -418,7 +430,7 @@ return function(B)
 		if p.seg == kind then return end
 		-- A locked section keeps its line: only the heights at its ends follow its new kind.
 		F.release(index, false); F.release(index + 1, false)
-		p.seg = kind
+		p.seg, p.segTaken = kind, nil
 		S.status = nil
 		bump()
 		F.rehold(index); F.rehold(index + 1)

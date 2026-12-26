@@ -72,6 +72,9 @@ From the Mod Hub in the game, or by hand:
 - Beside the middle of each section: its two buttons. Click one and its choices
   open as a list, each with its name. The left one makes the section ground, bridge or tunnel; neighbouring sections
   of one kind are one bridge or tunnel. The right one makes it a curve or straight.
+  A path that starts on a bridge or in a tunnel begins as one: its first section takes the kind of
+  the track it starts from, until you choose another. While it is a bridge or a tunnel, the next waypoint
+  starts at the height of that track, so the path goes on level.
 - Zoomed in, a waypoint 2.5 to 7.5 m beside an existing track snaps to one track distance from
   it, at the track's height. Where both ends of a section are beside the same run of track, on
   the same side, the right button has a third choice: the section follows that track.

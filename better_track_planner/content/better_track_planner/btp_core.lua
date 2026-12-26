@@ -419,6 +419,32 @@ return function(B)
 		return exits
 	end
 
+	-- What the track at a dock is: "bridge", "tunnel" or nil for a track on the ground. At a node
+	-- where tracks of different kinds meet (a bridge's or a tunnel's end) it is the ground.
+	local function kindOfDock(dock)
+		local ok, kind = pcall(function()
+			local types = api.type.enum.BaseEdgeType
+			local function kindOf(id)
+				local edge = component(id, "BASE_EDGE")
+				if edge == nil then return nil end
+				return edge.type == types.BRIDGE and "bridge" or (edge.type == types.TUNNEL and "tunnel" or "ground")
+			end
+			if dock.kind == "edge" then return kindOf(dock.edge) end
+			local found
+			for _, id in ipairs(trackEdgesAt(dock.node)) do
+				local one = kindOf(id)
+				if one ~= nil then
+					if found ~= nil and found ~= one then return nil end
+					found = one
+				end
+			end
+			return found
+		end)
+		if ok and kind ~= "ground" then return kind end
+		return nil
+	end
+	B.kindOfDock = kindOfDock
+
 	-- Where a path can join the tracks near (x, y): a track node within radius, or a point of a track
 	-- without stops on it. { kind = "node", node } or { kind = "edge", edge, u }, both with x, y, z and
 	-- the exits (see exitsOfNode). nil when no track is in reach.
