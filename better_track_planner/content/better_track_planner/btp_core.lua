@@ -308,6 +308,45 @@ return function(B)
 		return api.engine.getComponent(id, api.type.ComponentType[kind])
 	end
 
+	-- The streets and tracks at a node, whichever way the game lists them.
+	local function segmentsAt(id)
+		local out = {}
+		local system = api.engine.system.streetSystem
+		for _, list in ipairs({ system.getNodeSegments(id) or {}, system.getNodeTrackSegments(id) or {} }) do
+			for _, edge in ipairs(list) do out[#out + 1] = edge end
+		end
+		return out
+	end
+	-- Whether a node the path remembers is still a node. One that was taken out can stay behind in
+	-- the game as an empty shell, and to ask the game for the node part of a shell, or to name the
+	-- shell in a proposal, brings the game down. A node that is a node has streets or tracks at it,
+	-- and that can be asked of any thing.
+	local function nodeAlive(id)
+		if id == nil then return false end
+		local ok, there = pcall(function()
+			return api.engine.entityExists(id) and #segmentsAt(id) > 0
+		end)
+		return ok and there == true
+	end
+
+	-- Whether what a waypoint of the path holds on to is still there: a node (dock.node), or an
+	-- edge (dock.edge) with the two nodes it was seen to end at (dock.node0, dock.node1). An edge is
+	-- there if both its nodes are and it is one of the streets or tracks at the first. Asked when the
+	-- tool is opened again: tracks, streets and stations are only taken out while it is closed.
+	local function stillThere(dock)
+		if dock == nil then return true end
+		if dock.edge == nil then return nodeAlive(dock.node) end
+		if not nodeAlive(dock.node0) or not nodeAlive(dock.node1) then return false end
+		local ok, found = pcall(function()
+			for _, id in ipairs(segmentsAt(dock.node0)) do
+				if id == dock.edge then return true end
+			end
+			return false
+		end)
+		return ok and found == true
+	end
+	B.stillThere = stillThere
+
 	local function trackEdgesAt(node)
 		local ok, list = pcall(function() return api.engine.system.streetSystem.getNodeTrackSegments(node) end)
 		if ok and list ~= nil then return list end
@@ -433,7 +472,7 @@ return function(B)
 							if l > 1e-6 then
 								local dx, dy, slope = der.x / l, der.y / l, der.z / l
 								best, bestD = {
-									kind = "edge", edge = id, u = u, x = pos.x, y = pos.y, z = pos.z,
+									kind = "edge", edge = id, node0 = edge.node0, node1 = edge.node1, u = u, x = pos.x, y = pos.y, z = pos.z,
 									exits = { { x = dx, y = dy, slope = slope }, { x = -dx, y = -dy, slope = -slope } },
 								}, d
 							end

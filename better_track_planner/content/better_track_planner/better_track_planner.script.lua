@@ -240,6 +240,8 @@ local function make()
 			if on ~= nil then B.setLock(index, on) end
 			return S.points[index] ~= nil and S.points[index].lock == true
 		end,
+		-- Not for the game: the waypoints of the path as they are kept.
+		points = function() return S.points end,
 		-- Not for the game: the guides for a cursor, and the guide the path to the cursor is on.
 		guides = function(x, y) return F.guides(x, y) end,
 		guideHit = function() return S.guideHit end,

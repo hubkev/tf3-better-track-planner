@@ -379,7 +379,7 @@ return function(B)
 			S.perf.previewSent = 3
 			if ok then
 				S.previewSerial = S.previewSerial + 1
-				S.preview = { proposal = proposal, id = MOD .. "," .. S.previewSerial, splits = splits, splitsStreet = splitsStreet }
+				S.preview = { session = S.session, proposal = proposal, id = MOD .. "," .. S.previewSerial, splits = splits, splitsStreet = splitsStreet }
 			else
 				S.info = { messages = { tostring(proposal) }, entities = {} }
 			end

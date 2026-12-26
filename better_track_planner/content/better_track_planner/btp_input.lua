@@ -673,13 +673,26 @@ return function(B)
 		react.onStep(function()
 			local prm = refParam:get()
 			local active = prm.isActive == true
-			if active and not refWasActive:get() then
+			-- Opened: it was not active before, or it was taken down and is up again.
+			if active and (not refWasActive:get() or S.reopened) then
+				S.reopened = false
 				-- The toolbar fires no event for the values it starts with.
 				pcall(function()
 					for key, value in pairs(prm.getCurrentParams() or {}) do S.params[key] = value end
 				end)
 				B.forgetWorld()
+				-- What the path held on to may be gone, and with it what the preview was made of.
+				local ok, changed = pcall(B.revalidate)
+				if not ok then warn("looking at the path again failed: " .. tostring(changed)) end
+				if ok and changed then say("the path: something it held on to is gone") end
+				S.preview, S.info = nil, nil
+				S.session = (S.session or 0) + 1
+				S.shown = S.session
 				bump()
+			end
+			if not active and refWasActive:get() then
+				S.preview, S.info = nil, nil
+				S.session = (S.session or 0) + 1
 			end
 			refWasActive:set(active)
 			if active then
@@ -695,6 +708,12 @@ return function(B)
 			react.onUnmount(function()
 				S.layerUp = false
 				S.dragging, S.drag = false, nil
+				-- The preview and what it found in the way name tracks and streets as they were. They
+				-- are not shown to the game again: what they name may be gone when the tool is opened
+				-- next, and the game comes down over a thing that is gone.
+				S.preview, S.info = nil, nil
+				S.session = (S.session or 0) + 1
+				S.reopened = true
 			end)
 			-- What is in the way of the path lights up in this colour.
 			local mark = api.type.Vec4f.new(1, 0.15, 0.1, 0.6)
@@ -722,7 +741,9 @@ return function(B)
 				if layer ~= nil then children[#children + 1] = builtin.LayerConfig{ config = layer } end
 			end
 			local inTheWay = {}
+			-- Only a preview made since the tool was last opened is shown (see onUnmount).
 			local preview = S.preview
+			if preview ~= nil and (preview.session ~= S.session or S.shown ~= S.session) then preview = nil end
 			if preview ~= nil then
 				children[#children + 1] = builtin.ProposalViewer{
 					simpleProposal = preview.proposal,

@@ -91,7 +91,7 @@ return function(B)
 				local p0, t0, p1, t1 = edgeCurve(edge)
 				if p0 ~= nil and (track or edge.type == api.type.enum.BaseEdgeType.NORMAL) then
 					out[#out + 1] = {
-						id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1, track = track,
+						id = id, p0 = p0, t0 = t0, p1 = p1, t1 = t1, track = track, node0 = edge.node0, node1 = edge.node1,
 						d = track and td or halfWidth(edge) + td / 2 + STREET_GAP,
 					}
 				end
@@ -124,7 +124,7 @@ return function(B)
 					local off = math.abs(dist - t.d)
 					if math.abs(along) < 1 and off <= td * 0.5
 						and (best == nil or (t.track and not best.track) or (t.track == best.track and off < best.off)) then
-						best = { id = t.id, u = u, off = off, track = t.track, d = t.d, x = pos.x, y = pos.y, z = pos.z, tx = tx, ty = ty, slope = der.z / l }
+						best = { id = t.id, node0 = t.node0, node1 = t.node1, u = u, off = off, track = t.track, d = t.d, x = pos.x, y = pos.y, z = pos.z, tx = tx, ty = ty, slope = der.z / l }
 					end
 				end
 			end
@@ -140,7 +140,7 @@ return function(B)
 				end
 			end
 			return {
-				kind = "side", edge = best.id, u = best.u, sign = sign, x = px, y = py, z = best.z,
+				kind = "side", edge = best.id, node0 = best.node0, node1 = best.node1, u = best.u, sign = sign, x = px, y = py, z = best.z,
 				tx = best.tx, ty = best.ty, slope = best.slope, d = best.d, street = not best.track or nil,
 			}
 		end)
@@ -154,6 +154,29 @@ return function(B)
 		local side = sideAt(x, y)
 		if side ~= nil then return nil, side end
 		return dockAt(x, y, snapRadius()), nil
+	end
+
+	-- The tool is opened again: tracks, streets and stations may have gone since the path was laid.
+	-- A waypoint that holds on to something that is no longer there looks afresh for what lies at
+	-- its place, and holds on to nothing if nothing does.
+	B.revalidate = function()
+		local changed = false
+		for _, p in ipairs(S.points) do
+			local snap, side = p.snap, p.side
+			local good = B.stillThere(snap) and B.stillThere(side)
+			if not good then
+				changed = true
+				p.snap, p.side = nil, nil
+				local ok, newSnap, newSide = pcall(snapsAt, p.x, p.y)
+				if ok then p.snap, p.side = newSnap, newSide end
+				if p.follow then
+					local okSide, beside = pcall(sideAt, p.x, p.y, true)
+					p.snap, p.side = nil, okSide and beside or nil
+					if p.side == nil then p.follow = nil end
+				end
+			end
+		end
+		return changed
 	end
 
 	-- The way along the existing tracks from the place of `a` to the place of `b` (both from sideAt):
