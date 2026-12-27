@@ -15,7 +15,10 @@ lua.globals().MOD_ROOT = root
 lua.execute("SCENE = { eye = { x = %f, y = %f, z = %f }, look = { x = %f, y = %f } }" % (eye + look[:2]))
 if len(sys.argv) > 10:
     lua.execute('SCENE.menu = { %d, "%s" }' % (int(sys.argv[9]), sys.argv[10]))
-lua.execute(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tests.lua"), encoding="utf-8").read())
+here = os.path.dirname(os.path.abspath(__file__))
+# The scene is set up as a test is: after the support files, in a Lua state of its own.
+lua.execute("".join(open(os.path.join(here, name), encoding="utf-8").read() + "\n"
+                    for name in ["support/check.lua", "support/game_api.lua", "support/tool.lua", "scene.lua"]))
 edges = [[e[i] for i in range(1, 13)] for e in lua.globals().SCENE_OUT.values()]
 W, H, S = 1500, 800, 2
 def norm(v):

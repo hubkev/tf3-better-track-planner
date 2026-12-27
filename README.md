@@ -139,7 +139,7 @@ git clone https://github.com/hubkev/tf3-better-track-planner.git
 | `better_track_planner/content/better_track_planner/tp_glyphs.lua` | Digits and icons of the overlay (generated, see below) |
 | `better_track_planner/strings.json` | Texts, English and German |
 | `better_track_planner/_metadata/` | Mod Hub page: description, cover (`0.png`), gallery, mod.io id |
-| `tests/` | Tests against a stub of the game API, and a renderer for the overlay |
+| `tests/` | Tests against a stand-in for the game, by subject, and a renderer for the overlay (see Tests) |
 | `tools/` | Helper scripts, and the artwork of the icons in `tools/icons/` |
 
 ### Link the working copy into the game
@@ -160,13 +160,30 @@ Reloading a savegame is enough to pick up changes to the scripts.
 
 ### Tests
 
-The tests run the mod's Lua files against a stub of the game API under Lua 5.1, Lua 5.4 and
+The tests run the mod's Lua files against a stand-in for the game under Lua 5.1, Lua 5.4 and
 LuaJIT. They need Python 3 and [lupa](https://pypi.org/project/lupa/):
 
 ```
 pip install lupa
 python tests/run.py
 ```
+
+Every file in `tests/cases` is a test of its own, by subject. Each runs in a fresh Lua state, and
+all of them run side by side, so a failure names its file and stops no other. A summary comes last.
+`python tests/run.py -k lead` runs only the files with `lead` in their name, `--runtime lua54`
+only that runtime.
+
+| Path | What it holds |
+|---|---|
+| `tests/cases/*.lua` | The tests, one file per subject |
+| `tests/support/check.lua` | What every test starts from: the count of checks, and a clock that a test puts forward instead of waiting |
+| `tests/support/game_api.lua` | The stand-in for the game: the parts of its Lua API that the mod uses, over a small world that the tests fill. It knows nothing of this mod |
+| `tests/support/tool.lua` | The mod loaded against that stand-in and put up as a tool, with the mouse and what the tool says |
+| `tests/support/after.lua` | What every test ends with: nothing inside the mod has failed on the way |
+| `tests/scene.lua` | The scene that `tests/render.py` draws |
+
+A new test file needs no entry anywhere: put it into `tests/cases`. It starts with an empty world
+and no path, and must not rely on another file.
 
 `tests/render.py` draws the overlay of the test scene to a PNG (needs Pillow as well):
 
