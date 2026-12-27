@@ -8,6 +8,7 @@ return function(B)
 	local optional, builtin, geo, glyphs = B.optional, B.builtin, B.geo, B.glyphs
 	local F, tr, S = B.F, B.tr, B.S
 	local vec2, terrainZ, markerRadius, isEnd = B.vec2, B.terrainZ, B.markerRadius, B.isEnd
+	local signRadius = B.signRadius
 	local halfWidth, slopeLimit, currentPlan, aboveGround = B.halfWidth, B.slopeLimit, B.currentPlan, B.aboveGround
 	local controlsAt, SPAN_BUTTON, spanOf, shapeOf = B.controlsAt, B.SPAN_BUTTON, B.spanOf, B.shapeOf
 	local spanControlsAt, PICK, menuChoices, pathControlsAt = B.spanControlsAt, B.PICK, B.menuChoices, B.pathControlsAt
@@ -147,7 +148,12 @@ return function(B)
 		}
 	end
 
-	F.besidePath = function(x, y, z, dx, dy, halfWidth, halfHeight, gap, shift)
+	-- Where the middle of a box stands that is beside the path at a place where the path runs along
+	-- (dx, dy) on the map: right and up from that place on its board. The box is halfWidth to each
+	-- side and halfHeight up and down, and `gap` from the middle of the path at its nearest. It
+	-- stands below the path on the screen, or beside it where the path runs up the screen; with
+	-- `flip` on the other side.
+	F.besideOnBoard = function(x, y, z, dx, dy, halfWidth, halfHeight, gap, flip)
 		S.cam = cameraBasis()
 		local b = board(x, y, z)
 		local along, rise = dx * b.rx + dy * b.ry, dx * b.ux + dy * b.uy
@@ -157,25 +163,42 @@ return function(B)
 			right, up = -rise / l, along / l
 			if up > 0 then right, up = -right, -up end
 		end
-		-- Far enough across the line that the whole row clears it, whichever way the line runs.
+		if flip then right, up = -right, -up end
+		-- Far enough across the line that the whole box clears it, whichever way the line runs.
 		local off = math.abs(right) * halfWidth + math.abs(up) * halfHeight + gap
-		right, up = right * off + (shift or 0), up * off
-		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up }
+		return right * off, up * off
 	end
 
+	-- How much larger a sign or a button at a place is drawn than one at the spot the camera looks
+	-- at, so that both are the same size on the screen: what is twice as far from the camera is
+	-- drawn twice as large. In steps, so a drawing is kept while the camera moves a little, and
+	-- within bounds. All places on one board are as far from the camera as its middle, so a row of
+	-- buttons has one scale: the places F.onBoard gives carry it as `s`.
+	local SCALE_LEAST, SCALE_MOST, SCALE_STEP = 0.5, 2, 0.05
+	F.scaleAt = function(x, y, z)
+		local cam = cameraBasis()
+		if cam == nil or cam.dist == nil or cam.dist < 1 then return 1 end
+		local dx, dy, dz = x - cam.ex, y - cam.ey, z - cam.ez
+		local depth = (dx * cam.fx + dy * cam.fy) * cam.cos - dz * cam.sin
+		local scale = math.floor(depth / cam.dist / SCALE_STEP + 0.5) * SCALE_STEP
+		if scale < SCALE_LEAST then scale = SCALE_LEAST elseif scale > SCALE_MOST then scale = SCALE_MOST end
+		return scale
+	end
+
+	local MENU_SLIDES = 4   -- in so many steps the list of a menu is moved to the left, out of the way of the path
 	F.menuLayout = function()
 		local choices, current = menuChoices()
 		if choices == nil then return nil end
 		local base = (spanControlsAt() or {})[S.menu.name]
 		if base == nil then return nil end
 		S.cam = cameraBasis()
-		local half = markerRadius() * SPAN_BUTTON * 0.95
+		local half = signRadius() * SPAN_BUTTON * 0.95 * (base.s or 1)
 		local names = {
 			ground = tr("Ground"), bridge = tr("Bridge"), tunnel = tr("Tunnel"),
 			curve = tr("Curve"), straight = tr("Straight"), parallel = tr("Parallel"),
 		}
 		local layout = {
-			b = board(base.x, base.y, base.z), choices = choices, current = current, labels = {},
+			b = board(base.x, base.y, base.z), choices = choices, current = current, labels = {}, scale = base.s,
 			half = half, row = half * 2.2, text = half * 0.8,
 		}
 		local widest = 0
@@ -185,21 +208,70 @@ return function(B)
 		end
 		local pad = half * 0.2
 		-- The choices keep their order. The list is moved so that the one in force lies on the button:
-		-- `shift` is how far its first row stands above the button.
-		layout.shift = 0
+		-- `shift` is how far its first row stands above the button, `slide` how far its pictures stand
+		-- right of the button.
+		-- The list keeps clear of the path, where it can: in the game the preview of the track lies
+		-- over it. It starts on the button and runs to the right. If the path is in the way there, it
+		-- is moved to the left, at most until it ends on the button, so the choice in force stays
+		-- under the cursor. If the path is still in the way, the list hangs down from the button or
+		-- stands on it instead, away from the path: then its first or its last choice is under the
+		-- cursor. If nothing helps, it stays where it would be without the path.
+		local inForce = 0
 		for k, name in ipairs(choices) do
-			if name == current then layout.shift = (k - 1) * layout.row end
+			if name == current then inForce = (k - 1) * layout.row end
 		end
-		layout.left, layout.top = -half - pad, layout.shift + half + pad
-		layout.right = half + half * 0.45 + widest + half * 0.5
-		layout.bottom = layout.shift - (#choices - 1) * layout.row - half - pad
+		local tall = (#choices - 1) * layout.row
+		local wide = half + half * 0.45 + widest + half * 0.5
+		local shifts = { inForce }
+		if inForce ~= 0 then shifts[#shifts + 1] = 0 end
+		if inForce ~= tall then shifts[#shifts + 1] = tall end
+		layout.shift, layout.slide = inForce, 0
+		local found = false
+		for _, shift in ipairs(shifts) do
+			for step = 0, MENU_SLIDES do
+				local slide = -(wide - half) * step / MENU_SLIDES
+				if F.clearOfTrack(base.x, base.y, base.z, slide - half - pad, shift - tall - half - pad, slide + wide, shift + half + pad) then
+					layout.shift, layout.slide, found = shift, slide, true
+					break
+				end
+			end
+			if found then break end
+		end
+		layout.left, layout.top = layout.slide - half - pad, layout.shift + half + pad
+		layout.right = layout.slide + wide
+		layout.bottom = layout.shift - tall - half - pad
 		return layout
+	end
+
+	-- How much shorter a stretch of the path looks than it is: seen from the side it has its length,
+	-- seen along itself next to none. From its middle (x, y, z) to its two ends a and b ({ x, y, z }),
+	-- as they stand on the screen, against the same on the map: 1 or less, 1 without the camera.
+	F.seenShorter = function(x, y, z, a, b)
+		local cam = cameraBasis()
+		if cam == nil then return 1 end
+		local function at(px, py, pz)
+			local dx, dy, dz = px - cam.ex, py - cam.ey, pz - cam.ez
+			local depth = (dx * cam.fx + dy * cam.fy) * cam.cos - dz * cam.sin
+			if depth < 1 then return nil end
+			return (dx * cam.fy - dy * cam.fx) / depth, ((dx * cam.fx + dy * cam.fy) * cam.sin + dz * cam.cos) / depth, depth
+		end
+		local mu, mv, depth = at(x, y, z)
+		if mu == nil then return 1 end
+		local onScreen, onMap = 0, 0
+		for _, q in ipairs({ a, b }) do
+			local u, v = at(q.x, q.y, q.z)
+			if u == nil then return 1 end
+			onScreen = onScreen + math.sqrt((u - mu) ^ 2 + (v - mv) ^ 2) * depth
+			onMap = onMap + math.sqrt((q.x - x) ^ 2 + (q.y - y) ^ 2 + (q.z - z) ^ 2)
+		end
+		if onMap < 1e-6 then return 1 end
+		return math.min(1, onScreen / onMap)
 	end
 
 	F.onBoard = function(x, y, z, right, up)
 		S.cam = cameraBasis()
 		local b = board(x, y, z)
-		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up }
+		return { x = x + b.rx * right + b.ux * up, y = y + b.ry * right + b.uy * up, z = z + b.uz * up, s = F.scaleAt(x, y, z) }
 	end
 
 	-- The game draws a line twice as wide as the width it is given.
@@ -339,7 +411,8 @@ return function(B)
 	end
 
 	-- Where a rectangle on the board at a place is on the screen, as angles from the middle of the
-	-- view: { left, right, bottom, top }. nil without the camera or behind it.
+	-- view: { left, right, bottom, top, how far it is from the camera }. nil without the camera or
+	-- behind it.
 	local function screenBox(x, y, z, u0, v0, u1, v1)
 		local cam = S.cam
 		if cam == nil then return nil end
@@ -348,7 +421,7 @@ return function(B)
 		if depth < 1 then return nil end
 		local cu = dx * cam.fy - dy * cam.fx
 		local cv = (dx * cam.fx + dy * cam.fy) * cam.sin + dz * cam.cos
-		return { (cu + u0) / depth, (cu + u1) / depth, (cv + v0) / depth, (cv + v1) / depth }
+		return { (cu + u0) / depth, (cu + u1) / depth, (cv + v0) / depth, (cv + v1) / depth, depth }
 	end
 
 	-- Whether a place can be on the screen at all: in front of the camera and not far off to a side.
@@ -378,72 +451,306 @@ return function(B)
 		return false
 	end
 
-	-- Draws signs of several rows ({ rows = { { text, unit, plate }, ... }, x, y, z, size, up }): the
-	-- rows one right under the other, all as wide as the widest, the first on top. Each stands centred
-	-- above its place, where it covers no button and no earlier sign: it moves up until it is free.
-	local function placeBlocks(bag, blocks, taken)
-		for _, bl in ipairs(blocks) do
-		 if seen(bl.x, bl.y, bl.z) then
-			local size = bl.size
-			local pad = size * 0.3
-			local width = 0
-			for _, row in ipairs(bl.rows) do width = math.max(width, signWidth(row.text, row.unit, size)) end
-			local rowHeight = size + 2 * pad
-			local height = rowHeight * #bl.rows
-			local left, up = -width / 2 - pad, bl.up - pad
-			if screenBox(bl.x, bl.y, bl.z, 0, 0, 1, 1) ~= nil then
-				for k = 0, 5 do
-					local box = screenBox(bl.x, bl.y, bl.z, left, bl.up - pad + k * rowHeight, left + width + 2 * pad, bl.up - pad + k * rowHeight + height)
-					if not overlaps(box, taken) or k == 5 then
-						if k == 5 then box = screenBox(bl.x, bl.y, bl.z, left, up, left + width + 2 * pad, up + height) else up = bl.up - pad + k * rowHeight end
-						take(taken, box)
-						break
+	-- Where the open menu is on the screen (see screenBox), while a drawing is made. A button under
+	-- it is left out (the pictures of the menu itself are drawn with the name ""), and so is a sign
+	-- that finds no room beside it.
+	local menuBox
+	local function underMenu(box)
+		return menuBox ~= nil and box ~= nil and overlaps(box, { menuBox })
+	end
+
+	-- The path on the screen: its pieces as lines { x0, y0, x1, y1 } in the measure of screenBox.
+	-- Signs keep clear of them: in the game the path and the game's own preview of the track lie
+	-- over a sign, whatever is drawn first. Made anew when the path or the camera changes.
+	-- The lines are sorted into the squares of a grid over the screen, so a sign asks only those
+	-- near it: on a long path that is a few of some hundred.
+	local TRACK_CLEAR = 0.45   -- a sign stays this many marker radii from the middle of the path
+	local TRACK_CELL, TRACK_CELLS = 0.06, 64   -- the side of a square, and how many there are each way from the middle
+	local function trackCell(v)
+		local c = math.floor(v / TRACK_CELL)
+		if c < -TRACK_CELLS then c = -TRACK_CELLS elseif c > TRACK_CELLS then c = TRACK_CELLS end
+		return c + TRACK_CELLS
+	end
+	local trackKept
+	local function trackOnScreen(plan, radius)
+		local cam = S.cam
+		if plan == nil or cam == nil then return nil end
+		local view = string.format("%.1f|%.1f|%.1f|%.4f|%.4f|%.4f", cam.ex, cam.ey, cam.ez, cam.fx, cam.fy, cam.sin)
+		if trackKept == nil or trackKept.plan ~= plan or trackKept.view ~= view then
+			local cells = {}
+			local function add(x0, y0, x1, y1)
+				local ln = { x0, y0, x1, y1 }
+				for i = trackCell(math.min(x0, x1)), trackCell(math.max(x0, x1)) do
+					for j = trackCell(math.min(y0, y1)), trackCell(math.max(y0, y1)) do
+						local key = i * 256 + j
+						local cell = cells[key]
+						if cell == nil then
+							cell = {}
+							cells[key] = cell
+						end
+						cell[#cell + 1] = ln
 					end
 				end
 			end
-			local words = {}
-			for k, row in ipairs(bl.rows) do words[k] = row.text .. "/" .. tostring(row.unit) .. "/" .. tostring(row.plate) end
-			keep(bag, string.format("b|%s|%.2f|%.2f|%.2f|%.3f|%.3f", table.concat(words, "|"), bl.x, bl.y, bl.z, size, up), function(list)
-				local b = board(bl.x, bl.y, bl.z)
-				local white = color("label")
-				for k, row in ipairs(bl.rows) do
-					local bottom = up + (#bl.rows - k) * rowHeight
-					boardPlate(list, b, left, bottom, left + width + 2 * pad, bottom + rowHeight, plateColor(row.plate))
-					local start = -signWidth(row.text, row.unit, size) / 2
-					writeText(list, b, row.text, start, bottom + pad, size, white)
-					if row.unit ~= nil then writeText(list, b, row.unit, start + (glyphs.width(row.text) + UNIT_GAP) * size, bottom + pad, size * UNIT_SIZE, white) end
+			-- Where a place of the path is on the screen; nil behind the camera.
+			local function at(x, y, z)
+				local dx, dy, dz = x - cam.ex, y - cam.ey, z - cam.ez
+				local depth = (dx * cam.fx + dy * cam.fy) * cam.cos - dz * cam.sin
+				if depth < 1 then return nil end
+				return (dx * cam.fy - dy * cam.fx) / depth, ((dx * cam.fx + dy * cam.fy) * cam.sin + dz * cam.cos) / depth
+			end
+			-- Not the section that follows the cursor: nothing gets out of the cursor's way.
+			local lead = B.leadIndex()
+			local following = lead ~= nil and lead - 1 or nil
+			for _, piece in ipairs(plan.pieces) do
+				local edge = plan.edges[piece.edge]
+				local x0, y0, x1, y1
+				if following == nil or edge == nil or edge.span ~= following then
+					x0, y0 = at(piece.x0, piece.y0, piece.z0)
+					x1, y1 = at(piece.x1, piece.y1, piece.z1)
 				end
-			end)
+				if x0 ~= nil and x1 ~= nil and math.min(math.abs(x0), math.abs(x1)) < SEEN_SIDE and math.min(math.abs(y0), math.abs(y1)) < SEEN_UP then
+					-- A long line in parts, so each lies in few squares.
+					local parts = math.max(1, math.ceil(math.max(math.abs(x1 - x0), math.abs(y1 - y0)) / (2 * TRACK_CELL)))
+					for k = 1, parts do
+						add(x0 + (x1 - x0) * (k - 1) / parts, y0 + (y1 - y0) * (k - 1) / parts, x0 + (x1 - x0) * k / parts, y0 + (y1 - y0) * k / parts)
+					end
+				end
+			end
+			trackKept = { plan = plan, view = view, cells = cells }
+		end
+		-- Nor closer to the track than it is wide, however small the signs are from close by.
+		trackKept.clear = math.max(radius * TRACK_CLEAR, B.PATH_ROOM - 0.5)
+		return trackKept
+	end
+	-- The part of a line from t0 to t1 that is on the inner side of one edge of a box; nil if none is.
+	local function clip(p, q, t0, t1)
+		if p == 0 then
+			if q < 0 then return nil end
+			return t0, t1
+		end
+		local r = q / p
+		if p < 0 then
+			if r > t1 then return nil end
+			if r > t0 then t0 = r end
+		else
+			if r < t0 then return nil end
+			if r < t1 then t1 = r end
+		end
+		return t0, t1
+	end
+	-- Whether the path runs through a box on the screen (see screenBox), or closer by it than it may.
+	local function onTrack(box, track)
+		if track == nil or box == nil then return false end
+		local m = track.clear / (box[5] or 1)
+		local l, r, b, t = box[1] - m, box[2] + m, box[3] - m, box[4] + m
+		for i = trackCell(l), trackCell(r) do
+			for j = trackCell(b), trackCell(t) do
+				for _, ln in ipairs(track.cells[i * 256 + j] or {}) do
+					local x0, y0, x1, y1 = ln[1], ln[2], ln[3], ln[4]
+					if not ((x0 < l and x1 < l) or (x0 > r and x1 > r) or (y0 < b and y1 < b) or (y0 > t and y1 > t)) then
+						local dx, dy = x1 - x0, y1 - y0
+						local t0, t1 = clip(-dx, x0 - l, 0, 1)
+						if t0 ~= nil then t0, t1 = clip(dx, r - x0, t0, t1) end
+						if t0 ~= nil then t0, t1 = clip(-dy, y0 - b, t0, t1) end
+						if t0 ~= nil then t0, t1 = clip(dy, t - y0, t0, t1) end
+						if t0 ~= nil then return true end
+					end
+				end
+			end
+		end
+		return false
+	end
+	-- Whether a rectangle on the board at a place, from u0 to u1 to the right and from v0 to v1 up, is
+	-- clear of the path on the screen. True as well where that cannot be told.
+	F.clearOfTrack = function(x, y, z, u0, v0, u1, v1)
+		S.cam = cameraBasis()
+		local box = screenBox(x, y, z, u0, v0, u1, v1)
+		return box == nil or not onTrack(box, trackOnScreen(currentPlan(), signRadius()))
+	end
+	-- Where a rectangle on the board at a place is on the screen (see screenBox), and whether two
+	-- such meet: for the rows of buttons, which keep clear of one another.
+	F.boxAt = function(x, y, z, u0, v0, u1, v1)
+		S.cam = cameraBasis()
+		return screenBox(x, y, z, u0, v0, u1, v1)
+	end
+	F.boxesMeet = function(a, b)
+		return a[1] < b[2] and a[2] > b[1] and a[3] < b[4] and a[4] > b[3]
+	end
+
+	-- Across the path on the screen at a place where it runs along (dx, dy) on the map: right and up
+	-- on the board there, one long, to the side across from the one where the sign and the buttons of
+	-- a section stand together (F.besideOnBoard). That is where the small signs of its stretches stand.
+	local function across(x, y, z, dx, dy)
+		local b = board(x, y, z)
+		local along, rise = dx * b.rx + dy * b.ry, dx * b.ux + dy * b.uy
+		local l = math.sqrt(along * along + rise * rise)
+		if l < 1e-6 then return 0, 1 end
+		local right, up = -rise / l, along / l
+		if up > 0 then right, up = -right, -up end
+		return -right, -up
+	end
+
+	-- Draws the signs of the sections ({ cells = { { text, unit, plate }, ... }, x, y, z, size, dx, dy
+	-- (the way the path runs there), gap }): one row of cells side by side, the speed and the slope,
+	-- on one dark plate. Each cell has its number and, small beside it, its unit. A cell with a
+	-- plate of its own has that colour: the slope where it is over the limit.
+	-- With `card` (see spanControlsAt in btp_edit.lua) the sign is the upper part of the card of its
+	-- section: the plate lies under the row of buttons as well and a little around both, and the
+	-- sign is as wide as that row. Its first cell takes the room the others leave, and the writing
+	-- is made smaller if it is too wide for the card. A card that had to give way to something
+	-- else has a thin pale line to the middle of its section.
+	-- Without a card the section has no buttons: the sign stands beside the path on the side where
+	-- the card would, `gap` from the middle of the path, where it covers no button, no earlier
+	-- sign and no part of the path: it moves away from the path a row at a time until it is free,
+	-- and to the other side of the path if it finds no room on its own. If it finds none at all,
+	-- it stands at its first place, unless the open menu is there: then it is left out.
+	local CELL_UNIT, CELL_GAP, CELL_PAD = 0.58, 0.18, 0.2   -- the unit against the number, the gap between them, the room beside them
+	-- The line from a card that gave way to its section: thin, white and pale. The shadow of the
+	-- path and the line down to the shadow of a ring are dark, so the two are told apart at once.
+	local LEADER = { 1, 1, 1, 0.55 }
+	local function cellWidth(cell, size)
+		local width = glyphs.width(cell.text) * size
+		if cell.unit ~= nil then width = width + (CELL_GAP + glyphs.width(cell.unit) * CELL_UNIT) * size end
+		return width
+	end
+	local function placeBlocks(bag, blocks, taken, track)
+		for _, bl in ipairs(blocks) do
+		 if seen(bl.x, bl.y, bl.z) then
+			local size = bl.size
+			local card = bl.card
+			-- The room the writing takes: with a card no more than the card is wide.
+			local function wanted(at)
+				local sum = 0
+				for _, cell in ipairs(bl.cells) do sum = sum + cellWidth(cell, at) + 2 * CELL_PAD * at end
+				return sum
+			end
+			if card ~= nil and wanted(size) > 2 * card.halfWide then size = size * 2 * card.halfWide / wanted(size) end
+			local rowHeight = bl.size * 1.6
+			local halfWide, halfHigh = wanted(size) / 2, rowHeight / 2
+			-- The middle of the sign, right and up from its place.
+			local mu, mv
+			local hidden = false
+			local right, up, off
+			if card ~= nil then
+				-- Over the buttons of its section, as wide as their row: its place is given.
+				halfWide, mu, mv = card.halfWide, card.u, card.bottom + halfHigh
+				local box = screenBox(bl.x, bl.y, bl.z, mu - halfWide, mv - halfHigh, mu + halfWide, mv + halfHigh)
+				-- While the menu of its section is open, the whole card is left out: the menu stands for it.
+				if underMenu(box) or (S.menu ~= nil and S.menu.index == bl.span) then hidden = true else take(taken, box) end
+			else
+				-- On the side where the sign would stand over the buttons of its section, if it had them.
+				right, up = across(bl.x, bl.y, bl.z, bl.dx, bl.dy)
+				right, up = -right, -up
+				off = math.abs(right) * halfWide + math.abs(up) * halfHigh + bl.gap
+				mu, mv = right * off, up * off
+			end
+			if card == nil and screenBox(bl.x, bl.y, bl.z, 0, 0, 1, 1) ~= nil then
+				local found = false
+				for side = 1, -1, -2 do
+					for k = 0, 3 do
+						local u, v = side * right * (off + k * rowHeight), side * up * (off + k * rowHeight)
+						local box = screenBox(bl.x, bl.y, bl.z, u - halfWide, v - halfHigh, u + halfWide, v + halfHigh)
+						if not overlaps(box, taken) and not onTrack(box, track) then
+							mu, mv, found = u, v, true
+							take(taken, box)
+							break
+						end
+					end
+					if found then break end
+				end
+				if not found then
+					local box = screenBox(bl.x, bl.y, bl.z, mu - halfWide, mv - halfHigh, mu + halfWide, mv + halfHigh)
+					if underMenu(box) then hidden = true else take(taken, box) end
+				end
+			end
+			local words = {}
+			for k, cell in ipairs(bl.cells) do words[k] = cell.text .. "/" .. tostring(cell.unit) .. "/" .. tostring(cell.plate) end
+			local key = string.format("b|%s|%.2f|%.2f|%.2f|%.3f|%.3f|%.3f|%s", table.concat(words, "|"), bl.x, bl.y, bl.z, size, mu, mv,
+				card ~= nil and string.format("%.3f|%.3f|%.3f|%s", card.low, card.halfWide, card.edge, tostring(card.moved)) or "")
+			if not hidden then keep(bag, key, function(list)
+				local b = board(bl.x, bl.y, bl.z)
+				local white, dark = color("label"), plateColor("dark")
+				local bottom = mv - halfHigh
+				if card ~= nil then
+					local low, top, edge = card.low - card.edge, bottom + rowHeight + card.edge, card.edge
+					if card.moved then
+						-- From the middle of the section to the nearest place of the card.
+						local u = math.max(mu - halfWide - edge, math.min(0, mu + halfWide + edge))
+						local v = math.max(low, math.min(0, top))
+						boardLine(list, b, 0, 0, u, v, api.type.Vec4f.new(LEADER[1], LEADER[2], LEADER[3], LEADER[4]), bl.size * 0.16)
+					end
+					boardPlate(list, b, mu - halfWide - edge, low, mu + halfWide + edge, top, dark)
+				else
+					boardPlate(list, b, mu - halfWide, bottom, mu + halfWide, bottom + rowHeight, dark)
+				end
+				-- The cells from the left. With a card the first is as wide as the others let it be.
+				local spare = 2 * halfWide - wanted(size)
+				local left = mu - halfWide
+				for k, cell in ipairs(bl.cells) do
+					local wide = cellWidth(cell, size) + 2 * CELL_PAD * size + (k == 1 and spare or 0)
+					if cell.plate ~= nil and cell.plate ~= "dark" then
+						boardPlate(list, b, left, bottom, left + wide, bottom + rowHeight, plateColor(cell.plate))
+					end
+					local start = left + (wide - cellWidth(cell, size)) / 2
+					local base = bottom + (rowHeight - size) / 2
+					writeText(list, b, cell.text, start, base, size, white)
+					if cell.unit ~= nil then writeText(list, b, cell.unit, start + (glyphs.width(cell.text) + CELL_GAP) * size, base, size * CELL_UNIT, white) end
+					left = left + wide
+				end
+			end) end
 		 end
 		end
 	end
 
-	-- Draws the signs ({ text, x, y, z, size, plate, left (nil: centred), up, optional }) in their
-	-- order, each where it covers no button and no earlier sign: it moves up a row at a time until it
-	-- is free. An optional sign that finds no room in two rows is left out.
-	local function placeSigns(bag, signs, taken)
+	-- Draws the signs of one row ({ text, unit, x, y, z, size, plate, optional }) in their order, each
+	-- where it covers no button, no earlier sign and no part of the path.
+	-- With `ring` (the size of the ring of its waypoint) a sign stands beside that ring: right of it,
+	-- or left of it, or below it, or else right of it and a row higher at a time.
+	-- With dx, dy (the way the path runs there) and `gap` it stands beside the path as the signs of
+	-- several rows do, or on the other side of the path.
+	-- Otherwise it stands centred above its place, `up` from it, or a row higher at a time.
+	-- An optional sign that finds no room is left out; another stands at its first place then.
+	local function placeSigns(bag, signs, taken, track)
 		for _, sg in ipairs(signs) do
 			local width = signWidth(sg.text, sg.unit, sg.size)
 			local pad = sg.size * 0.3
-			local left = sg.left or -width / 2
-			local row = sg.size + 2 * pad + sg.size * 0.2
-			local up, show = sg.up, true
+			local halfWide, halfHigh = width / 2 + pad, sg.size / 2 + pad
+			local tries
+			if sg.ring ~= nil then
+				local out, row = sg.ring * 1.5 + halfWide - pad, 2 * halfHigh + sg.size * 0.2
+				tries = { { out, 0 }, { -out, 0 }, { 0, -(sg.ring * 1.5 + halfHigh) } }
+				for k = 1, 4 do tries[#tries + 1] = { out, k * row } end
+			elseif sg.dx ~= nil then
+				local right, up = across(sg.x, sg.y, sg.z, sg.dx, sg.dy)
+				local off = math.abs(right) * halfWide + math.abs(up) * halfHigh + sg.gap
+				tries = { { right * off, up * off }, { -right * off, -up * off } }
+			else
+				tries = {}
+				for k = 0, 5 do tries[k + 1] = { 0, sg.up + sg.size / 2 + k * (2 * halfHigh + sg.size * 0.2) } end
+			end
+			local at, show = tries[1], true
 			if screenBox(sg.x, sg.y, sg.z, 0, 0, 1, 1) ~= nil then
 				show = false
-				for k = 0, (sg.optional and 1 or 5) do
-					local box = screenBox(sg.x, sg.y, sg.z, left - pad, sg.up + k * row - pad, left + width + pad, sg.up + k * row + sg.size + pad)
-					if not overlaps(box, taken) then
+				for _, try in ipairs(tries) do
+					local box = screenBox(sg.x, sg.y, sg.z, try[1] - halfWide, try[2] - halfHigh, try[1] + halfWide, try[2] + halfHigh)
+					if not overlaps(box, taken) and not onTrack(box, track) then
 						take(taken, box)
-						up, show = sg.up + k * row, true
+						at, show = try, true
 						break
 					end
 				end
 				if not show and not sg.optional then
-					show = true
-					take(taken, screenBox(sg.x, sg.y, sg.z, left - pad, up - pad, left + width + pad, up + sg.size + pad))
+					local box = screenBox(sg.x, sg.y, sg.z, at[1] - halfWide, at[2] - halfHigh, at[1] + halfWide, at[2] + halfHigh)
+					if not underMenu(box) then
+						show = true
+						take(taken, box)
+					end
 				end
 			end
-			if show and seen(sg.x, sg.y, sg.z) then sign(bag, sg.text, sg.unit, sg.x, sg.y, sg.z, sg.size, sg.plate, left, up) end
+			if show and seen(sg.x, sg.y, sg.z) then
+				sign(bag, sg.text, sg.unit, sg.x, sg.y, sg.z, sg.size, sg.plate, at[1] - width / 2, at[2] - sg.size / 2)
+			end
 		end
 	end
 
@@ -452,7 +759,12 @@ return function(B)
 	local TAKES_AWAY = { remove = true, cancel = true }
 	local function buttonEdges(bag, kind, at, on, radius, tint, taken, name)
 		if not seen(at.x, at.y, at.z) then return end
+		-- As large as its place asks for: see F.scaleAt.
+		radius = radius * (at.s or 1)
 		local half = radius * 0.95
+		if menuBox ~= nil and name ~= "" then
+			if underMenu(screenBox(at.x, at.y, at.z, -half, -half, half, half)) then return end
+		end
 		local lit = S.over == (name or kind)
 		keep(bag, string.format("k|%s|%s|%s|%s|%.2f|%.2f|%.2f|%.3f", kind, tostring(on), tostring(tint), tostring(lit), at.x, at.y, at.z, radius), function(list)
 			local b = board(at.x, at.y, at.z)
@@ -576,6 +888,7 @@ return function(B)
 	-- a sign with the lowest speed and the steepest slope above each section, the buttons of each
 	-- section beside it, a tick and a cross at the last waypoint to build or drop the path, small
 	-- rings on the track nodes near the cursor, and a ring where the cursor would dock.
+	local BRIDGE_WIDE = 1.5   -- a bridge is drawn this many times as wide as the path on the ground
 	local function overlay()
 		-- Heights on the signs: metres in steps of a half, or whole feet.
 		local feet = imperial()
@@ -590,11 +903,15 @@ return function(B)
 		local plan = currentPlan()
 		local limit = slopeLimit()
 		local radius = markerRadius()
+		-- Rings and lines have the size of the markers; signs and buttons have their own.
+		local sign = signRadius()
 		S.cam = cameraBasis()
 		keepStart()
 		local base = radius * 0.2
 		S.cam = cameraBasis()
-		local heights, blocks, details = {}, {}, {}
+		local heights, blocks, details, onCards = {}, {}, {}, {}
+		-- Where the buttons of the sections stand, and with them the signs of those sections.
+		local spanPlaces, cards = spanControlsAt()
 		-- Over the game's track preview the line is only the slope marking.
 		local line = S.preview ~= nil and base * 0.6 or base
 		-- The shadow first: everything else lies over it.
@@ -614,12 +931,24 @@ return function(B)
 				local keys, lines = {}, {}
 				for i, piece in ipairs(plan.pieces) do
 					if not (piece.kind == "tunnel" and i % 2 == 0) then
-						local width = piece.kind == "bridge" and line * 2 or line
+						local width = piece.kind == "bridge" and line * BRIDGE_WIDE or line
 						local class = geo.slopeClass(piece.slope, limit)
 						keys[#keys + 1], lines[#lines + 1] = keepLine(bag, piece, class, color(class), width)
 					end
 				end
 				pathKept = { plan = plan, line = line, limit = limit, view = keptFor, keys = keys, lines = lines }
+			end
+			-- The section whose button is under the cursor, or whose menu is open, has a white core in
+			-- its line: which section a card belongs to shows on the path.
+			local hot = S.menu ~= nil and S.menu.index or nil
+			if hot == nil and type(S.over) == "string" then hot = spanOf(S.over) or shapeOf(S.over) or B.lockOf(S.over) end
+			if hot ~= nil then
+				for i, piece in ipairs(plan.pieces) do
+					local edge = plan.edges[piece.edge]
+					if edge ~= nil and edge.span == hot and not (piece.kind == "tunnel" and i % 2 == 0) then
+						keepLine(bag, piece, "core", color("label"), line * 0.4)
+					end
+				end
 			end
 			for _, c in ipairs(plan.crossings or {}) do
 				-- At the height the path needs there: red where the path does not reach it.
@@ -630,7 +959,11 @@ return function(B)
 			local marked = {}
 			for _, fault in ipairs(faults()) do
 				marked[fault.edge] = true
-				heights[#heights + 1] = { text = "!", x = fault.x, y = fault.y, z = fault.z, size = radius * 1.1, plate = "red", up = radius * 1.4 }
+				local scale = F.scaleAt(fault.x, fault.y, fault.z)
+				heights[#heights + 1] = {
+					text = "!", x = fault.x, y = fault.y, z = fault.z, size = sign * 1.1 * scale, plate = "red",
+					up = sign * (0.4 + scale),
+				}
 			end
 			-- Red on the line is a slope. What the game refuses is hatched: short red strokes across the
 			-- track, one after the other along that stretch.
@@ -704,14 +1037,16 @@ return function(B)
 			for _, st in ipairs(stretches) do
 				local slow, mid = slowest[st.span], middles[st.span]
 				local least = slow and math.floor(slow.least * 3.6 + 0.5) or st.kmh
+				local edge = st.edges[math.floor((#st.edges + 1) / 2)]
+				local a, b = plan.nodes[edge.n0], plan.nodes[edge.n1]
+				local x, y, z = (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2
+				local scale = F.scaleAt(x, y, z)
+				local looks = st.length * F.seenShorter(x, y, z, plan.nodes[st.edges[1].n0], plan.nodes[st.edges[#st.edges].n1])
 				-- Only in a section whose speed changes, and only a stretch long enough on the screen.
-				if slow ~= nil and mid ~= nil and (slow.most - slow.least) * 3.6 > 2 and st.length >= radius * (st.kmh == least and 2.5 or 5) then
-					local edge = st.edges[math.floor((#st.edges + 1) / 2)]
-					local a, b = plan.nodes[edge.n0], plan.nodes[edge.n1]
-					local x, y, z = (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2
+				if slow ~= nil and mid ~= nil and (slow.most - slow.least) * 3.6 > 2 and looks >= sign * scale * (st.kmh == least and 2.5 or 5) then
 					local known = shownIn[st.span] or {}
 					-- not where the section's own sign stands, and not a speed that already shows
-					local skip = (x - mid.x) ^ 2 + (y - mid.y) ^ 2 < (radius * 5) ^ 2
+					local skip = (x - mid.x) ^ 2 + (y - mid.y) ^ 2 < (sign * 5) ^ 2
 					for _, v in ipairs(known) do
 						if math.abs(v - st.kmh) <= 2 then skip = true end
 					end
@@ -720,25 +1055,39 @@ return function(B)
 						shownIn[st.span] = known
 						local value, unit = shownSpeed(st.kmh)
 						details[#details + 1] = {
-							text = tostring(value), unit = unit, x = x, y = y, z = z, size = radius * 0.55, plate = "faint",
-							up = radius * 0.6, optional = true,
+							text = tostring(value), unit = unit, x = x, y = y, z = z, size = sign * 0.55 * scale, plate = "faint",
+							dx = b.x - a.x, dy = b.y - a.y, gap = math.max(sign * (0.5 + 0.2 * scale), B.PATH_ROOM), optional = true,
 						}
 					end
 				end
 			end
 			for _, sl in ipairs(plan.slopes or {}) do
-				local rows = {}
+				local cells = {}
 				local slow = sl.span ~= nil and slowest[sl.span] or nil
 				if slow ~= nil then
 					local value, unit = shownSpeed(math.floor(slow.least * 3.6 + 0.5))
-					rows[#rows + 1] = { text = tostring(value), unit = unit, plate = "dark" }
+					cells[#cells + 1] = { text = tostring(value), unit = unit, plate = "dark" }
 				end
 				-- The line has the colour of its slope already: the sign takes it only over the green.
 				local class = geo.slopeClass(sl.slope, limit)
-				rows[#rows + 1] = { text = string.format("%.1f%%", sl.slope * 100), plate = class == "green" and "dark" or class }
+				cells[#cells + 1] = { text = string.format("%.1f", sl.slope * 100), unit = "%", plate = class == "green" and "dark" or class }
 				-- A section too short on the screen for its sign has none: closer in it has.
-				if sl.length >= radius * B.SIGN_ROOM then
-					blocks[#blocks + 1] = { rows = rows, x = sl.x, y = sl.y, z = sl.z, size = radius * 0.85, up = radius * 0.8 }
+				local scale = F.scaleAt(sl.x, sl.y, sl.z)
+				local from, to = sl.span and S.points[sl.span], sl.span and S.points[sl.span + 1]
+				local looks = sl.length
+				if from and to and from.ex ~= nil and to.ex ~= nil then
+					looks = looks * F.seenShorter(sl.x, sl.y, sl.z, { x = from.ex, y = from.ey, z = from.ez }, { x = to.ex, y = to.ey, z = to.ez })
+				end
+				local card = cards ~= nil and sl.span ~= nil and cards[sl.span] or nil
+				if card ~= nil then
+					-- With the buttons of the section, where those stand.
+					onCards[#onCards + 1] = { cells = cells, span = sl.span, x = card.x, y = card.y, z = card.z, size = sign * B.SIGN_SIZE * card.scale, card = card }
+				elseif looks >= sign * scale * B.SIGN_ROOM then
+					local mid = F.sectionMiddle(plan, sl)
+					blocks[#blocks + 1] = {
+						cells = cells, x = mid.x, y = mid.y, z = mid.z, size = sign * B.SIGN_SIZE * scale,
+						dx = mid.ny, dy = -mid.nx, gap = math.max(sign * (0.5 + 0.4 * scale), B.PATH_ROOM),
+					}
 				end
 			end
 		end
@@ -782,7 +1131,7 @@ return function(B)
 					local x, y = at(g.turn ~= nil and math.min(g.turn * g.radius + radius * 4, length) or length)
 					local value, unit = shownSpeed(g.kmh)
 					guideLabels[#guideLabels + 1] = {
-						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = radius * (hit and 0.75 or 0.6),
+						text = tostring(value), unit = unit, x = x, y = y, z = terrainZ(x, y), size = sign * (hit and 0.75 or 0.6),
 						alpha = hit and 0.95 or 0.6,
 					}
 				end
@@ -805,8 +1154,8 @@ return function(B)
 				-- The height is written where it says something: off the ground, and at the selected waypoint.
 				if not docked and (i == S.selected or heightLabel(above) ~= "0") then
 					heights[#heights + 1] = {
-						text = heightLabel(above), unit = heightUnit, x = p.ex, y = p.ey, z = p.ez, size = radius * 0.9, plate = "dark",
-						left = size * 1.5, up = -radius * 0.4,
+						text = heightLabel(above), unit = heightUnit, x = p.ex, y = p.ey, z = p.ez,
+						size = sign * 0.9 * F.scaleAt(p.ex, p.ey, p.ez), plate = "dark", ring = size,
 					}
 				end
 			end
@@ -818,53 +1167,59 @@ return function(B)
 		local buttons = {}
 		-- Each section has its button beside the path: the picture says what the section is.
 		local menu = S.menu
-		for name, place in pairs(spanControlsAt() or {}) do
-			if menu ~= nil and (spanOf(name) or shapeOf(name)) == menu.index and (name == menu.name or menu.what == "kind") then
-				-- Under the open menu.
-			elseif menu ~= nil and B.lockOf(name) == menu.index then
-				-- Beside the open menu, which is wider than its button.
+		-- The open menu: the buttons it lies on are left out (see buttonEdges), signs keep clear of it.
+		local layout = F.menuLayout()
+		menuBox = layout and screenBox(layout.b.x, layout.b.y, layout.b.z, layout.left, layout.bottom, layout.right, layout.top) or nil
+		for name, place in pairs(spanPlaces or {}) do
+			if menu ~= nil and (spanOf(name) or shapeOf(name) or B.lockOf(name)) == menu.index then
+				-- The card of the section whose menu is open is left out: the menu stands for it.
 			elseif B.lockOf(name) ~= nil then
 				local locked = S.points[B.lockOf(name)].lock == true
-				buttonEdges(buttons, locked and "lock" or "unlock", place, locked, radius * SPAN_BUTTON, "lock", taken, name)
+				buttonEdges(buttons, locked and "lock" or "unlock", place, locked, sign * SPAN_BUTTON, "lock", taken, name)
 			elseif spanOf(name) ~= nil then
 				local kind = S.points[spanOf(name)].seg or "ground"
-				buttonEdges(buttons, kind, place, kind ~= "ground", radius * SPAN_BUTTON, nil, taken, name)
+				buttonEdges(buttons, kind, place, kind ~= "ground", sign * SPAN_BUTTON, nil, taken, name)
 			else
 				local p = S.points[shapeOf(name)]
 				local shape = p.follow and "parallel" or (p.straight and "straight" or "curve")
-				buttonEdges(buttons, shape, place, shape ~= "curve", radius * SPAN_BUTTON, "shape", taken, name)
+				buttonEdges(buttons, shape, place, shape ~= "curve", sign * SPAN_BUTTON, "shape", taken, name)
 			end
 		end
 		local controls = controlsAt()
 		if controls ~= nil then
-			if controls.handle ~= nil then buttonEdges(buttons, "handle", controls.handle, true, radius, "white", taken) end
-			if controls.remove ~= nil then buttonEdges(buttons, "remove", controls.remove, false, radius, "remove", taken) end
-			if controls.reset ~= nil then buttonEdges(buttons, "reset", controls.reset, false, radius, nil, taken) end
+			if controls.handle ~= nil then buttonEdges(buttons, "handle", controls.handle, true, sign, "white", taken) end
+			if controls.remove ~= nil then buttonEdges(buttons, "remove", controls.remove, false, sign, "remove", taken) end
+			if controls.reset ~= nil then buttonEdges(buttons, "reset", controls.reset, false, sign, nil, taken) end
 		end
 		local pathControls = pathControlsAt()
 		if pathControls ~= nil and pathControls.build ~= nil then
 			-- The tick is yellow while the game says the path cannot be built as it is.
 			local refused = S.info ~= nil and #S.info.messages > 0
-			buttonEdges(buttons, "build", pathControls.build, true, radius * 1.2, refused and "yellow" or nil, taken)
-			buttonEdges(buttons, "cancel", pathControls.cancel, false, radius * 1.2, nil, taken)
+			buttonEdges(buttons, "build", pathControls.build, true, sign * 1.2, refused and "yellow" or nil, taken)
+			buttonEdges(buttons, "cancel", pathControls.cancel, false, sign * 1.2, nil, taken)
 		end
 		if pathControls ~= nil and pathControls.drop ~= nil then
 			local tail = S.points[B.realCount()]
-			buttonEdges(buttons, "reset", pathControls.drop, tail ~= nil and tail.drop == true, radius * SPAN_BUTTON, "white", taken, "drop")
+			buttonEdges(buttons, "reset", pathControls.drop, tail ~= nil and tail.drop == true, sign * SPAN_BUTTON, "white", taken, "drop")
 		end
 		if pathControls ~= nil and pathControls.continue ~= nil then
-			buttonEdges(buttons, "continue", pathControls.continue, false, radius * 1.2, "selected", taken)
+			buttonEdges(buttons, "continue", pathControls.continue, false, sign * 1.2, "selected", taken)
 		end
 		B.perfDone("draw buttons", began)
 		began = os.clock()
-		placeSigns(bag, heights, taken)
-		placeBlocks(bag, blocks, taken)
-		placeSigns(bag, details, taken)
+		take(taken, menuBox)
+		-- None of them on the path.
+		local track = trackOnScreen(plan, sign)
+		-- The signs that stand with their buttons first: their places are given.
+		placeBlocks(bag, onCards, taken, track)
+		placeSigns(bag, heights, taken, track)
+		placeBlocks(bag, blocks, taken, track)
+		placeSigns(bag, details, taken, track)
 		B.perfDone("draw signs", began)
 		-- The speeds of the guides last, and only where nothing else is.
 		for _, sg in ipairs(guideLabels) do
 			local width = signWidth(sg.text, sg.unit, sg.size)
-			local left, up = -width / 2, radius * 0.5
+			local left, up = -width / 2, sign * 0.5
 			local box = screenBox(sg.x, sg.y, sg.z, left, up, left + width, up + sg.size)
 			if box ~= nil and not overlaps(box, taken) then
 				take(taken, box)
@@ -880,7 +1235,7 @@ return function(B)
 		-- The open menu over everything: a list of its choices, always in the same order, each with its
 		-- picture and its name. The one in force has its colour and lies on the button, the one under
 		-- the cursor is lit.
-		local layout = F.menuLayout()
+		menuBox = nil
 		if layout ~= nil then
 			local b = layout.b
 			boardPlate(bag, b, layout.left, layout.bottom, layout.right, layout.top, plateColor("menu"))
@@ -889,9 +1244,12 @@ return function(B)
 				if S.over == PICK .. name then
 					boardPlate(bag, b, layout.left, v - layout.row / 2, layout.right, v + layout.row / 2, plateColor("lit"))
 				end
-				local place = { x = b.x + b.ux * v, y = b.y + b.uy * v, z = b.z + b.uz * v }
-				buttonEdges(bag, name, place, name == layout.current, radius * SPAN_BUTTON, menu.what == "shape" and "shape" or nil, nil, "")
-				writeText(bag, b, layout.labels[k], layout.half * 1.45, v - layout.text * 0.36, layout.text, color("label"))
+				local place = {
+					x = b.x + b.rx * layout.slide + b.ux * v, y = b.y + b.ry * layout.slide + b.uy * v, z = b.z + b.uz * v,
+					s = layout.scale,
+				}
+				buttonEdges(bag, name, place, name == layout.current, sign * SPAN_BUTTON, menu.what == "shape" and "shape" or nil, nil, "")
+				writeText(bag, b, layout.labels[k], layout.slide + layout.half * 1.45, v - layout.text * 0.36, layout.text, color("label"))
 			end
 		end
 		keepEnd()

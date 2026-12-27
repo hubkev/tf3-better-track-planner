@@ -235,6 +235,29 @@ local function make()
 		leading = function() return S.leading == true, leadIndex() end,
 		pointControls = function() return controlsAt() end,
 		pathControls = function() return pathControlsAt() end,
+		-- Not for the game: how many pairs of buttons lie on one another on the screen.
+		buttonsMeeting = function()
+			local boxes = {}
+			local function add(places, size)
+				for _, place in pairs(places) do
+					local half = B.signRadius() * (place.s or 1) * size * 0.95
+					boxes[#boxes + 1] = F.boxAt(place.x, place.y, place.z, -half, -half, half, half)
+				end
+			end
+			add(controlsAt() or {}, 1)
+			local path = pathControlsAt() or {}
+			add({ build = path.build, cancel = path.cancel, continue = path.continue }, 1.2)
+			add({ drop = path.drop }, B.SPAN_BUTTON)
+			local ok, spans = pcall(spanControlsAt)
+			add(ok and spans or {}, B.SPAN_BUTTON)
+			local meeting = 0
+			for i = 1, #boxes do
+				for j = i + 1, #boxes do
+					if F.boxesMeet(boxes[i], boxes[j]) then meeting = meeting + 1 end
+				end
+			end
+			return meeting, #boxes
+		end,
 		hints = function() return S.hints, S.hover end,
 		faults = function() return faults() end,
 		draws = function() return S.draw end,

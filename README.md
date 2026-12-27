@@ -75,11 +75,14 @@ From the Mod Hub in the game, or by hand:
   handle (drag) | back to the ground. A right click on a waypoint removes it as well.
 - A path off the ground has a pale shadow on the ground right under it, along its whole length:
   the gap between the two is how high it is. Each waypoint off the ground has the shadow of its
-  ring there too, with a thin line down to it, and its height is written beside it. A waypoint
-  on the ground shows its height only while it is selected.
-- Beside the middle of each section: its buttons. Click one of the first two and its choices
+  ring there too, with a thin line down to it, and its height is written beside it: right of
+  the ring, or left of it or below it where the path runs to the right. A waypoint on the ground
+  shows its height only while it is selected.
+- Beside the middle of each section: its sign, and under it its buttons. Click one of the first two and its choices
   open as a list, each with its name, always in the same order; the one in force lies under the
-  cursor. The left one makes the section ground, bridge or tunnel; neighbouring sections
+  cursor. The list keeps clear of the path, where the game's preview of the track would cover
+  it: it moves to the side, or hangs down from its button or stands on it instead. The left one
+  makes the section ground, bridge or tunnel; neighbouring sections
   of one kind are one bridge or tunnel. The right one makes it a curve or straight.
   A path that starts on a bridge or in a tunnel begins as one: its first section takes the kind of
   the track it starts from, until you choose another. While it is a bridge or a tunnel, the next waypoint
@@ -114,6 +117,21 @@ From the Mod Hub in the game, or by hand:
 - Signs and buttons are white on dark. A colour says that something is not as it is by default:
   the slope on a sign in yellow or red, a button filled for a bridge, a tunnel, a straight or a
   lock. The one green button builds; the two red pictures take something away.
+- The sign of a section and its buttons are one thing, a card on one dark plate: on top the
+  speed and, beside it, the slope; right under them the row of buttons, as wide as the sign. It
+  stands beside the middle of the section, never on the path, as near to it as the path on the
+  screen lets it. A card that had to give way, across the path or a whole row of buttons
+  away from it, has a thin line to the middle of its section. With the cursor on a button, or with its menu open,
+  the section has a white core in its line. A section too short on the screen for its buttons
+  has its sign alone, on the same side. The small signs of the stretches of a section stand on
+  the other side of the path.
+- The buttons at a waypoint and at the end of the path move to the side where the path runs
+  through their place. The sign and buttons of a section move away from the path or across it
+  where they would lie on other buttons.
+- Signs and buttons are the same size on the screen wherever they are, near the camera or far
+  from it, and they do not grow when the camera comes close: only the rings of the waypoints
+  keep a least size on the map. A section that looks too short for its buttons or its sign has
+  none: closer in, or seen more from the side, it has.
 - Tick at the last waypoint: build everything. Cross: drop the path.
 - If the game refuses the build, nothing is built and the path stays.
 
@@ -149,6 +167,7 @@ git clone https://github.com/hubkev/tf3-better-track-planner.git
 | `better_track_planner/content/better_track_planner/btp_input.lua` | Texts at the cursor, mouse, the step of each frame, the recipe |
 | `better_track_planner/content/better_track_planner/tp_geometry.lua` | Path geometry: curves, height profile, crossings (no game API) |
 | `better_track_planner/content/better_track_planner/tp_glyphs.lua` | Digits and icons of the overlay (generated, see below) |
+| `better_track_planner/content/gui/better_track_planner/better_track_planner.css.lua` | Style for the game's menus: the size of the track picture in the toolbar |
 | `better_track_planner/strings.json` | Texts, English and German |
 | `better_track_planner/_metadata/` | Mod Hub page: description, cover (`0.png`), gallery, mod.io id |
 | `tests/` | Tests against a stand-in for the game, by subject, and a renderer for the overlay (see Tests) |

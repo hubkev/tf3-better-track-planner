@@ -2,7 +2,9 @@
 if rawget(_G, "SCENE") then
 	byKey.tpp_clear.onChangeFn(1)
 	world.year = 1950
-	world.eye = SCENE.eye
+	-- The path is made from above, where every section has its buttons; then the camera goes to
+	-- where the picture is taken from.
+	world.eye = { x = 240, y = 8760, z = 330 }
 	click(0, 9000); click(150, 9030); click(330, 9000); click(480, 9040)
 	click(150, 9030)
 	for _ = 1, 9 do byKey.tpp_raise.onChangeFn(1) end
@@ -11,6 +13,11 @@ if rawget(_G, "SCENE") then
 	-- the raised waypoint is taken at its ring, 9 m above its ground spot
 	world.cursor = aim(150, 9030, 109)
 	mouse(T.Pressed, 0); mouse(T.Released, 0)
+	world.eye = SCENE.eye
+	-- The camera of the picture is as high above the ground as it stands: close by, the markers
+	-- keep their least size and the signs and buttons their size on the screen.
+	api.gui.camera.getHeightAboveTerrain = function() return math.max(1, SCENE.eye.z - 100) end
+	frame(); frame()
 	-- The picture can show the menu of a section: SCENE.menu = { section, "span" or "shape" }.
 	if SCENE.menu ~= nil and SCENE.menu[2] == "lead" then
 		-- Drawing goes on: the path runs to the cursor, which then rests on a waypoint.
@@ -37,6 +44,11 @@ if rawget(_G, "SCENE") then
 		world.cursor = nil
 		frame()
 		parts(frame()).ProposalViewer.onCreateProposalData({ costs = 1, errorState = { messages = { "Too Much Incline" } }, collisionInfo = { collisionEntities = {} } })
+		frame()
+	elseif SCENE.menu ~= nil and SCENE.menu[2] == "short" then
+		-- A short last section, its end selected: three rows of buttons meet in little room.
+		click(480 + SCENE.menu[1], 9044)
+		world.cursor = nil
 		frame()
 	elseif SCENE.menu ~= nil and SCENE.menu[2] == "lock" then
 		-- A locked section: only its lock beside it.

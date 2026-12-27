@@ -45,7 +45,16 @@ return function(B)
 			control, controlAngle = controlUnder(controls, ray, PICK_ANGLE * 0.6)
 			-- The buttons of the sections are smaller and stand close to the line: they are taken only
 			-- where they show, so a click on the line beside them still puts a waypoint in.
-			local span, spanAngle = controlUnder(spanControlsAt() or {}, ray, PICK_ANGLE * 0.6, markerRadius())
+			local spans = spanControlsAt() or {}
+			if S.menu ~= nil then
+				-- The card of the section whose menu is open is not drawn: its buttons are not there to be taken.
+				local shown = {}
+				for name, place in pairs(spans) do
+					if (spanOf(name) or shapeOf(name) or lockOf(name)) ~= S.menu.index then shown[name] = place end
+				end
+				spans = shown
+			end
+			local span, spanAngle = controlUnder(spans, ray, PICK_ANGLE * 0.6, B.signRadius())
 			if span ~= nil and (controlAngle == nil or spanAngle < controlAngle) then control, controlAngle = span, spanAngle end
 		end
 		local index, pointAngle = pickPoint(pos)
@@ -615,14 +624,15 @@ return function(B)
 				if cam == nil then
 					S.camSeen = nil
 				else
-					local size = markerRadius(true)
+					local size, sign = markerRadius(true), B.signRadius(true)
 					local moved = seen == nil
 						or cam.fx * seen.fx + cam.fy * seen.fy < 0.9994
 						or math.abs(cam.sin - seen.sin) > 0.02
 						or math.abs(size - seen.size) > seen.size * 0.03
+						or math.abs(sign - (seen.sign or sign)) > sign * 0.03
 						or math.abs(cam.ex - seen.ex) + math.abs(cam.ey - seen.ey) > math.max(5, cam.ez * 0.05)
 					if moved then
-						cam.size = size
+						cam.size, cam.sign = size, sign
 						S.camSeen, S.camAt = cam, now
 						redraw()
 					end

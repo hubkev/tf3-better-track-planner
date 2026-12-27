@@ -37,7 +37,10 @@ return function(B)
 		if count < 2 then return end
 		local plan = currentPlan()
 		for _, sl in ipairs(plan and plan.slopes or {}) do
-			if sl.span ~= nil then S.anchors[sl.span] = { x = sl.x, y = sl.y, z = sl.z, nx = sl.nx, ny = sl.ny } end
+			if sl.span ~= nil then
+				local mid = F.sectionMiddle(plan, sl)
+				S.anchors[sl.span] = { x = mid.x, y = mid.y, z = mid.z, nx = mid.nx, ny = mid.ny }
+			end
 		end
 		for _, node in ipairs(plan and plan.nodes or {}) do
 			if node.waypoint == count then tail.inDir = { dx = node.dx, dy = node.dy } end

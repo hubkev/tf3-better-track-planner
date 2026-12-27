@@ -20,7 +20,7 @@ do
 	-- the last waypoint set is the selected one: its height is written, though it is on the ground
 	world.cursor = nil
 	local selected = count(SIGN[1], SIGN[2], SIGN[3], SIGN[4])
-	check(selected == 5, "look: a level path has a dark sign of two rows for each section, and the height of the selected waypoint (" .. selected .. ")")
+	check(selected == 3, "look: a level path has one dark card for each section, and the height of the selected waypoint (" .. selected .. ")")
 	check(count(SHADOW[1], SHADOW[2], SHADOW[3], SHADOW[4]) == 0, "look: a path on the ground has no shadow")
 	check(count(0.14, 0.36, 0.62, 0.72) == 0 and count(0.08, 0.42, 0.18, 0.72) == 0, "look: no sign has a colour while nothing is over the limit")
 	check(count(0.72, 0.86, 0.66, 1) == 0 and count(0.55, 0.85, 1, 1) == 0 and count(1, 0.85, 0.30, 1) == 0, "look: no button of a section is drawn in a colour of its own while it is as by default")
@@ -80,7 +80,7 @@ do
 		world.eye = eyeNow
 		frame()
 	end
-	check(count(0.66, 0.10, 0.10, 0.72) + count(0.66, 0.48, 0.04, 0.72) >= 1, "look: a slope over the limit colours its row of the sign")
+	check(count(0.66, 0.10, 0.10, 0.72) + count(0.66, 0.48, 0.04, 0.72) >= 1, "look: a slope over the limit colours its part of the sign")
 	-- selecting another waypoint: the raised one keeps its height sign, the level one before it had none
 	local raised = count(SIGN[1], SIGN[2], SIGN[3], SIGN[4])
 	click(0, 30000)

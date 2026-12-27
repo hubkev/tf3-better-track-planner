@@ -8,6 +8,7 @@ return function(B)
 	local geo, F, HEIGHT_STEP = B.geo, B.F, B.HEIGHT_STEP
 	local PICK_ANGLE, LINE_ANGLE, HANDLE_LIFT, S = B.PICK_ANGLE, B.LINE_ANGLE, B.HANDLE_LIFT, B.S
 	local bump, terrainZ, markerRadius, mouseRay = B.bump, B.terrainZ, B.markerRadius, B.mouseRay
+	local signRadius = B.signRadius
 	local rayAngle, raySegment, isEnd, leadIndex = B.rayAngle, B.raySegment, B.isEnd, B.leadIndex
 	local realCount, dropLead, snapsAt, followVias = B.realCount, B.dropLead, B.snapsAt, B.followVias
 	local geoPoints, currentPlan = B.geoPoints, B.currentPlan
@@ -55,22 +56,75 @@ return function(B)
 	-- A place on the screen-facing plane through a world position: `right` and `up` metres from it as
 	-- the screen shows them. Set after the boards are defined, further down.
 
+	-- The buttons of a row stand this far apart, in marker radii: the same in every row. A button is
+	-- BUTTON_HALF times its size to each side of its middle (see buttonEdges in btp_draw.lua).
+	local ROW_GAP, BUTTON_HALF = 0.2, 0.95
+	-- Signs and buttons beside the path stay at least this far from its middle, metres: the track is
+	-- some metres wide, however small they are drawn from close by.
+	local PATH_ROOM = 3.5
+	B.PATH_ROOM = PATH_ROOM
+	-- The sign of a section: the height of its writing in marker radii, and the room above and
+	-- below the writing as a share of that height. A sign is one row: the speed and the slope.
+	-- CARD_EDGE: the dark plate of a card reaches this far around its sign and its buttons.
+	local SIGN_SIZE, SIGN_PAD, CARD_EDGE = 0.74, 0.3, 0.15
+	B.SIGN_SIZE = SIGN_SIZE
+
+	-- How tall the ring of a waypoint looks: its radius from straight above, less the flatter the
+	-- camera looks at it. The ring of the selected waypoint is RING_SELECTED times as large.
+	local RING_SELECTED = 1.3
+	local function ringTall(p)
+		local tilt = 1
+		if B.board ~= nil then
+			S.cam = B.cameraBasis()
+			local b = B.board(p.ex, p.ey, p.ez)
+			tilt = math.sqrt(b.ux * b.ux + b.uy * b.uy)
+		end
+		return markerRadius() * RING_SELECTED * tilt
+	end
+
+	-- How far a level row of buttons at a waypoint is moved to the side so that the path does not run
+	-- through it: in the game the preview of the track would lie over the buttons. The row reaches
+	-- from `left` to `right` and from `bottom` to `top` on the board of the waypoint. It is tried a
+	-- step farther at a time, to the right first, then to the left. 0 where it stands clear, and
+	-- where it finds no room.
+	local ROW_TRIES = 12
+	local function rowShift(p, left, right, bottom, top, step)
+		if F.clearOfTrack == nil or F.clearOfTrack(p.ex, p.ey, p.ez, left, bottom, right, top) then return 0 end
+		for k = 1, ROW_TRIES do
+			for side = 1, -1, -2 do
+				local shift = side * k * step
+				if F.clearOfTrack(p.ex, p.ey, p.ez, left + shift, bottom, right + shift, top) then return shift end
+			end
+		end
+		return 0
+	end
+
 	-- The controls that float above the selected waypoint, side by side on the screen in one level
-	-- row: the height handle straight above the waypoint, right of it the button that gives up the
-	-- waypoint's own height, left of it the button that takes the waypoint out. A docked waypoint has
-	-- no height of its own: only the button that takes it out, straight above it.
+	-- row: the height handle, right of it the button that gives up the waypoint's own height, left of
+	-- it the button that takes the waypoint out. A docked waypoint has no height of its own: only the
+	-- button that takes it out. The handle stands straight above the waypoint, unless the path runs
+	-- there: then the row stands beside the path (rowShift). While the height is dragged the row
+	-- stays where it was when the drag began.
 	local function controlsAt()
 		local p = S.selected and S.points[S.selected]
 		if p == nil or p.ex == nil then return nil end
-		local r = markerRadius()
-		local up, step = r * HANDLE_LIFT, r * 2.3
+		-- The ring has its size on the map, the buttons have theirs on the screen (signRadius, F.scaleAt).
+		local r = signRadius() * F.scaleAt(p.ex, p.ey, p.ez)
+		local half, step = r * BUTTON_HALF, r * (2 * BUTTON_HALF + ROW_GAP)
+		local up = ringTall(p) + r * 1.5
 		local held = p.side ~= nil or (isEnd(S.selected) and p.snap ~= nil)
-		if held then return { remove = F.onBoard(p.ex, p.ey, p.ez, 0, up) } end
+		local left, right = held and -half or -step - half, ((not held and p.z ~= nil) and step or 0) + half
+		local shift = rowShift(p, left, right, up - half, up + half, half / 2)
+		if S.dragging and S.drag ~= nil and S.drag.mode == "height" then
+			if S.drag.rowShift == nil then S.drag.rowShift = shift end
+			shift = S.drag.rowShift
+		end
+		if held then return { remove = F.onBoard(p.ex, p.ey, p.ez, shift, up) } end
 		return {
-			remove = F.onBoard(p.ex, p.ey, p.ez, -step, up),
-			handle = F.onBoard(p.ex, p.ey, p.ez, 0, up),
+			remove = F.onBoard(p.ex, p.ey, p.ez, shift - step, up),
+			handle = F.onBoard(p.ex, p.ey, p.ez, shift, up),
 			-- Only a waypoint with a height of its own can give it up.
-			reset = p.z ~= nil and F.onBoard(p.ex, p.ey, p.ez, step, up) or nil,
+			reset = p.z ~= nil and F.onBoard(p.ex, p.ey, p.ez, shift + step, up) or nil,
 		}
 	end
 
@@ -93,6 +147,32 @@ return function(B)
 	local function numbered(control, prefix)
 		if type(control) ~= "string" or string.sub(control, 1, #prefix) ~= prefix then return nil end
 		return tonumber(string.sub(control, #prefix + 1))
+	end
+	-- The row below the last waypoint that is set: build and drop, then, while nothing is drawn, the
+	-- button that takes drawing up again; while drawing, a little apart, the two buttons of the
+	-- section that comes next and the one that puts the next waypoint on the ground.
+	-- { v (how far up from the waypoint), shift (see below), and how far right of the waypoint each
+	-- button is: build, cancel, continue, span, shape, drop }.
+	-- Where the path comes to the waypoint from below on the screen it would run through the row:
+	-- the row is moved to the side by `shift` until it is clear of the path (rowShift).
+	local TAIL_BUTTON, TAIL_APART = 1.2, 0.6
+	local function tailRow(p)
+		local r = signRadius() * F.scaleAt(p.ex, p.ey, p.ez)
+		local big, small, gap = r * TAIL_BUTTON * BUTTON_HALF, r * SPAN_BUTTON * BUTTON_HALF, r * ROW_GAP
+		local row = { v = -(ringTall(p) + r * (0.5 + TAIL_BUTTON)), shift = 0 }
+		row.build, row.cancel = -(big + gap / 2), big + gap / 2
+		row.continue = row.cancel + 2 * big + gap
+		row.span = row.cancel + big + r * TAIL_APART + small
+		row.shape = row.span + 2 * small + gap
+		row.drop = row.shape + 2 * small + gap
+		local left, right = row.build - big, row.cancel + big
+		if S.leading then
+			right = ((p.z ~= nil or (p.startKind ~= nil and p.seg ~= nil and p.snap ~= nil)) and row.drop or row.shape) + small
+		elseif S.lead then
+			right = row.continue + big
+		end
+		row.shift = rowShift(p, left, right, row.v - big, row.v + big, big / 2)
+		return row
 	end
 	local function spanOf(control) return numbered(control, SPAN) end
 	local function shapeOf(control) return numbered(control, SHAPE) end
@@ -146,41 +226,156 @@ return function(B)
 		return S.leading == true and index == realCount()
 	end
 
+	-- The middle of a section on the path itself, half its length from its start: { x, y, z, nx, ny
+	-- (one long, across the path there) }. `sl` is the section's entry in plan.slopes, which has the
+	-- place half way between its two ends: on a curve that is beside the path, and the path runs
+	-- another way there. Without the pieces of the path, that entry.
+	local middlesOf, middles
+	F.sectionMiddle = function(plan, sl)
+		if sl.span == nil or plan.pieces == nil then return sl end
+		if middlesOf ~= plan then
+			middlesOf, middles = plan, {}
+			local function long(piece)
+				return math.sqrt((piece.x1 - piece.x0) ^ 2 + (piece.y1 - piece.y0) ^ 2 + (piece.z1 - piece.z0) ^ 2)
+			end
+			local whole, gone = {}, {}
+			for _, piece in ipairs(plan.pieces) do
+				local edge = plan.edges[piece.edge]
+				if edge ~= nil and edge.span ~= nil then whole[edge.span] = (whole[edge.span] or 0) + long(piece) end
+			end
+			for _, piece in ipairs(plan.pieces) do
+				local edge = plan.edges[piece.edge]
+				local span = edge and edge.span
+				if span ~= nil and middles[span] == nil then
+					local l, before = long(piece), gone[span] or 0
+					if before + l >= whole[span] / 2 then
+						local t = l > 1e-9 and (whole[span] / 2 - before) / l or 0
+						local dx, dy = piece.x1 - piece.x0, piece.y1 - piece.y0
+						local flat = math.sqrt(dx * dx + dy * dy)
+						if flat > 1e-9 then
+							middles[span] = {
+								x = piece.x0 + dx * t, y = piece.y0 + dy * t, z = piece.z0 + (piece.z1 - piece.z0) * t,
+								nx = -dy / flat, ny = dx / flat,
+							}
+						end
+					end
+					gone[span] = before + l
+				end
+			end
+		end
+		return middles[sl.span] or sl
+	end
+
+	-- The card of a section is tried up to SPAN_ROWS rows of buttons away from the path, in
+	-- SPAN_STEPS steps a row, on either side.
+	local SPAN_ROWS, SPAN_STEPS = 2, 4
+	local pathControlsAt
 	local function spanControlsAt()
 		local plan = currentPlan()
-		local out = {}
+		local out, cards = {}, {}
 		-- While drawing: the two buttons of the section that comes next, at the last waypoint in the
 		-- row of its other buttons, where they stay while the end of the section follows the cursor.
 		local last = realCount()
 		local tail = S.points[last]
 		if S.leading and tail ~= nil and tail.ex ~= nil and not S.busy then
-			local r = markerRadius()
-			out[SPAN .. last] = F.onBoard(tail.ex, tail.ey, tail.ez, r * 4.2, -r * 3.2)
-			out[SHAPE .. last] = F.onBoard(tail.ex, tail.ey, tail.ez, r * 6.1, -r * 3.2)
+			local row = tailRow(tail)
+			out[SPAN .. last] = F.onBoard(tail.ex, tail.ey, tail.ez, row.shift + row.span, row.v)
+			out[SHAPE .. last] = F.onBoard(tail.ex, tail.ey, tail.ez, row.shift + row.shape, row.v)
 		end
-		if plan == nil then return out end
-		-- Two buttons of SPAN_BUTTON marker radii, side by side in one level row.
-		local r = markerRadius()
-		local half, shift = r * SPAN_BUTTON * 0.95, r * SPAN_BUTTON * 1.05
+		if plan == nil then return out, cards end
+		-- A section's sign and its three buttons are one thing, a card beside the middle of the
+		-- section: the sign on top, right under it the buttons of SPAN_BUTTON marker radii side by
+		-- side in one level row, as wide as the sign, all on one dark plate. `cards` says where the
+		-- sign and the plate stand: { x, y, z (the place of the card), u (its middle, right of that
+		-- place), bottom (of the sign) and low (of the buttons), up from that place, halfWide (of
+		-- the row), edge (how far the plate reaches around), scale, moved }.
+		-- A card keeps clear of the buttons at the selected waypoint and at the end of the path, of
+		-- the cards of the sections before it, and of the path itself: where its place is taken it
+		-- stands a little farther from the path, or on the other side of it. If it finds no room,
+		-- it stays at its first place.
+		local sign = signRadius()
 		local leading = leadIndex() ~= nil
+		local taken = {}
+		local function take(places, size)
+			for _, place in pairs(places or {}) do
+				local half = sign * (place.s or 1) * size * BUTTON_HALF
+				taken[#taken + 1] = F.boxAt(place.x, place.y, place.z, -half, -half, half, half)
+			end
+		end
+		take(controlsAt(), 1)
+		take(pathControlsAt(), TAIL_BUTTON)
+		take(out, SPAN_BUTTON)
 		for _, sl in ipairs(plan.slopes or {}) do
 			local span = sl.span
 			-- Not for the section that still follows the cursor. And not for a section too short on the
 			-- screen for its three buttons: closer in it has them.
-			if span ~= nil and S.points[span + 1] ~= nil and not S.points[span + 1].lead and sl.length >= r * BUTTON_ROOM then
-				-- While the path leads to the cursor, the buttons stay where they stood before it did.
-				local at = leading and S.anchors ~= nil and S.anchors[span] or sl
+			local from, to = span and S.points[span], span and S.points[span + 1]
+			-- While the path leads to the cursor, the buttons stay where they stood before it did.
+			local at = leading and S.anchors ~= nil and span ~= nil and S.anchors[span] or F.sectionMiddle(plan, sl)
+			local scale = F.scaleAt(at.x, at.y, at.z)
+			local r = sign * scale
+			local looks = sl.length
+			if from and to and from.ex ~= nil and to.ex ~= nil then
+				looks = looks * F.seenShorter(sl.x, sl.y, sl.z, { x = from.ex, y = from.ey, z = from.ez }, { x = to.ex, y = to.ey, z = to.ez })
+			end
+			if span ~= nil and to ~= nil and not to.lead and looks >= r * BUTTON_ROOM then
+				local half, shift = r * SPAN_BUTTON * BUTTON_HALF, r * (SPAN_BUTTON * BUTTON_HALF + ROW_GAP / 2)
 				local wide = 2 * shift + half
-				out[SPAN .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, wide, half, r * 0.9, -2 * shift)
-				out[SHAPE .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, wide, half, r * 0.9, 0)
-				out[LOCK .. span] = F.besidePath(at.x, at.y, at.z, at.ny, -at.nx, wide, half, r * 0.9, 2 * shift)
+				-- The card: the row of buttons, a gap as between two buttons, the sign. `tall` is half its height.
+				local gap = r * ROW_GAP
+				local signTall = r * SIGN_SIZE * (1 + 2 * SIGN_PAD)
+				local tall = half + (gap + signTall) / 2
+				-- With the plate around them: what the card takes on the screen.
+				local edge = r * CARD_EDGE
+				local allWide, allTall = wide + edge, tall + edge
+				local off = math.max(sign * (0.5 + 0.4 * scale), PATH_ROOM)
+				local room = r * TAIL_APART
+				local u, v, box
+				local moved, found = false, false
+				-- Away from the path a part of a row at a time, on its own side first and then on the
+				-- other. A card that is no whole row from where it would stand by itself has not
+				-- moved: seen from close by and at an angle the path seldom leaves it its first place.
+				local step = (2 * half + gap) / SPAN_STEPS
+				for try = 0, SPAN_ROWS * SPAN_STEPS do
+					for side = 0, 1 do
+						local far, flip = off + try * step, side == 1
+						local tryU, tryV = F.besideOnBoard(at.x, at.y, at.z, at.ny, -at.nx, allWide, allTall, far, flip)
+						local tryBox = F.boxAt(at.x, at.y, at.z, tryU - allWide, tryV - allTall, tryU + allWide, tryV + allTall)
+						-- With some room around it, so two cards do not read as one.
+						local around = F.boxAt(at.x, at.y, at.z, tryU - allWide - room, tryV - allTall - room, tryU + allWide + room, tryV + allTall + room)
+						-- Its first place: there it stays if no place is free.
+						if u == nil then u, v, box = tryU, tryV, tryBox end
+						local free = tryBox == nil or F.clearOfTrack(at.x, at.y, at.z, tryU - allWide, tryV - allTall, tryU + allWide, tryV + allTall)
+						for _, other in ipairs(taken) do
+							if not free then break end
+							if around ~= nil and F.boxesMeet(around, other) then free = false end
+						end
+						if free then
+							u, v, box, found = tryU, tryV, tryBox, true
+							moved = flip or try >= SPAN_STEPS
+							break
+						end
+					end
+					if found then break end
+				end
+				taken[#taken + 1] = box
+				-- The middle of the row of buttons, up from the place of the card.
+				local low = v - tall + half
+				out[SPAN .. span] = F.onBoard(at.x, at.y, at.z, u - 2 * shift, low)
+				out[SHAPE .. span] = F.onBoard(at.x, at.y, at.z, u, low)
+				out[LOCK .. span] = F.onBoard(at.x, at.y, at.z, u + 2 * shift, low)
+				-- `moved`: the card is not where it would stand by itself.
+				cards[span] = {
+					x = at.x, y = at.y, z = at.z, u = u, bottom = low + half + gap, low = low - half, halfWide = wide, edge = edge,
+					scale = scale, moved = moved,
+				}
 			end
 		end
-		return out
+		return out, cards
 	end
 
 	-- The menu of a button of a section: while the cursor is on the button, the choices stand in a row
-	-- that starts on the button and runs to the right. S.menu = { name (the button), index (the
+	-- that starts on the button and runs to the right, or stands clear of the path (F.menuLayout). S.menu = { name (the button), index (the
 	-- waypoint the section starts at), what ("kind" or "shape") }. A choice is "pick:" and its name.
 	local PICK = "pick:"
 	local canFollow
@@ -213,7 +408,7 @@ return function(B)
 		local out = {}
 		for k, name in ipairs(layout.choices) do
 			local v = layout.shift - (k - 1) * layout.row
-			out[PICK .. name] = { x = b.x + b.ux * v, y = b.y + b.uy * v, z = b.z + b.uz * v }
+			out[PICK .. name] = { x = b.x + b.rx * layout.slide + b.ux * v, y = b.y + b.ry * layout.slide + b.uy * v, z = b.z + b.uz * v }
 		end
 		return out, layout.choices, layout.current
 	end
@@ -238,24 +433,24 @@ return function(B)
 	end
 
 	-- The two buttons below the last waypoint, side by side on the screen: build the path (left), drop
-	-- it (right). nil while there is nothing to build.
-	local function pathControlsAt()
+	-- it (right), and what else stands in their row (see tailRow). nil while there is nothing to build.
+	pathControlsAt = function()
 		local plan = currentPlan()
 		-- At the last waypoint that is set, not at the one that follows the cursor.
 		local count = realCount()
 		local p = S.points[count]
 		if p == nil or p.ex == nil then return nil end
-		local r = markerRadius()
+		local row = tailRow(p)
 		local out = {}
 		if plan ~= nil and #plan.edges > 0 and count >= 2 then
-			out.build = F.onBoard(p.ex, p.ey, p.ez, -r * 1.45, -r * 3.2)
-			out.cancel = F.onBoard(p.ex, p.ey, p.ez, r * 1.45, -r * 3.2)
+			out.build = F.onBoard(p.ex, p.ey, p.ez, row.shift + row.build, row.v)
+			out.cancel = F.onBoard(p.ex, p.ey, p.ez, row.shift + row.cancel, row.v)
 		end
 		-- While nothing is being drawn: the button that takes drawing up again, in the same row.
-		if S.lead and not S.leading and not S.busy then out.continue = F.onBoard(p.ex, p.ey, p.ez, r * 4.35, -r * 3.2) end
+		if S.lead and not S.leading and not S.busy then out.continue = F.onBoard(p.ex, p.ey, p.ez, row.shift + row.continue, row.v) end
 		-- While drawing from a waypoint with a height of its own, the next one keeps that height. The
 		-- button at the end of the row puts the next one on the ground again.
-		if S.leading and (p.z ~= nil or (p.startKind ~= nil and p.seg ~= nil and p.snap ~= nil)) and not S.busy then out.drop = F.onBoard(p.ex, p.ey, p.ez, r * 8.0, -r * 3.2) end
+		if S.leading and (p.z ~= nil or (p.startKind ~= nil and p.seg ~= nil and p.snap ~= nil)) and not S.busy then out.drop = F.onBoard(p.ex, p.ey, p.ez, row.shift + row.drop, row.v) end
 		if next(out) == nil then return nil end
 		return out
 	end
@@ -275,7 +470,7 @@ return function(B)
 			local limit = reach
 			if size ~= nil then
 				local dx, dy, dz = place.x - ray.ox, place.y - ray.oy, place.z - ray.oz
-				limit = math.min(reach, size / math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz)))
+				limit = math.min(reach, size * (place.s or 1) / math.max(1, math.sqrt(dx * dx + dy * dy + dz * dz)))
 			end
 			if angle ~= nil and angle <= limit and (bestA == nil or angle < bestA) then best, bestA = name, angle end
 		end

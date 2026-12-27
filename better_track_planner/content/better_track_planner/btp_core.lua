@@ -251,6 +251,20 @@ return function(B)
 		return r
 	end
 
+	-- Size of the signs and buttons, in metres: that of the markers, but never more than a share of
+	-- how far the camera is from the spot it looks at. From close by a marker keeps its least size,
+	-- so it stays larger than the track is wide and can be taken; a sign or a button of that size
+	-- would fill the screen. So from close by they stay as large on the screen as they are from
+	-- farther away, however flat the camera looks.
+	local SIGN_SHARE, SIGN_LEAST = 0.016, 0.3
+	local function signRadius(live)
+		if not live and S.camSeen ~= nil and S.camSeen.sign ~= nil then return S.camSeen.sign end
+		local r = markerRadius(live)
+		local cam = B.liveCamera ~= nil and B.liveCamera() or nil
+		if cam ~= nil and cam.dist ~= nil then r = math.min(r, math.max(cam.dist * SIGN_SHARE, SIGN_LEAST)) end
+		return r
+	end
+
 	local function snapRadius()
 		return math.max(SNAP_MIN, markerRadius() * 1.5)
 	end
@@ -734,6 +748,7 @@ return function(B)
 	B.SEGMENT_TRACK, B.SEGMENT_STREET, B.S, B.redraw = SEGMENT_TRACK, SEGMENT_STREET, S, redraw
 	B.bump, B.setStatus, B.vec2, B.vec3 = bump, setStatus, vec2, vec3
 	B.plain, B.terrainZ, B.cursor, B.markerRadius = plain, terrainZ, cursor, markerRadius
+	B.signRadius = signRadius
 	B.snapRadius, B.mouseRay, B.rayAngle, B.raySegment = snapRadius, mouseRay, rayAngle, raySegment
 	B.heightOnUpright, B.isTrack, B.component, B.trackEdgesAt = heightOnUpright, isTrack, component, trackEdgesAt
 	B.edgeCurve, B.signalsOn, B.dockAt, B.trackNodesNear = edgeCurve, signalsOn, dockAt, trackNodesNear
